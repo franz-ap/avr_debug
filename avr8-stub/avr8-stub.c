@@ -1656,30 +1656,34 @@ static void gdb_insert_remove_breakpoint(const uint8_t *buff)
  *
  * @param addr  RAM address of the watched memory (without GDB's 0x800000 offset).
  * @param len   Number of bytes to watch; 1 to AVR8_WATCH_MAXLEN.
- * @return      TRUE if the watchpoint was set; FALSE if the parameters are
- *              invalid or no free watchpoint slot is available.
+ * @return      Watchpoint ID > 0 if the watchpoint was set (or an existing watchpoint
+ *                on the same address was updated);
+ *              0 if no free watchpoint slot is available or the parameters are invalid.
  */
 __attribute__((optimize("-Os")))
-static bool_t gdb_insert_watch (uint16_t addr, uint8_t len)
+static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len)
 {
 	uint8_t i;
+	uint8_t watchpt_id = 0;
 	struct gdb_watch *w;
 	struct gdb_watch *free_w = NULL;
 
 	if (addr == 0 || len == 0 || len > AVR8_WATCH_MAXLEN)
-		return FALSE;
+		return 0;  // Invalid parameters
 
 	for (i = 0, w = gdb_ctx->watches; i < AVR8_MAX_WATCHES; i++, w++) {
 		if (w->addr == addr) {
-			free_w = w;		/* already exists - just update it */
+			free_w     = w;      /* already exists - just update it */
+			watchpt_id = i + 1;
 			break;
 		}
 		if (!w->addr && !free_w)
-			free_w = w;		/* remember first free slot */
+			free_w     = w,      /* remember first free slot */
+			watchpt_id = i + 1;
 	}
 
 	if (!free_w)
-		return FALSE;		/* no more watchpoints available */
+		return 0;		/* no more watchpoints available */
 
 	if (!free_w->addr)
 		gdb_ctx->watch_cnt++;	/* new watchpoint, not an update */
@@ -1687,7 +1691,7 @@ static bool_t gdb_insert_watch (uint16_t addr, uint8_t len)
 	free_w->len = len;
 	memcpy(free_w->old, (const void*)addr, len);	/* store reference value */
 	free_w->addr = addr;
-	return TRUE;
+	return watchpt_id;
 }  // gdb_insert_watch
 
 
@@ -2709,27 +2713,30 @@ void debug_message(const char* msg)
  * Same effect as the GDB command "watch <variable>". See avr8-stub.h.
  *
  * @param addr  RAM address of the memory to watch, typically &variable.
- * @param len   Number of bytes to watch, typically sizeof(variable);
- *              1 to AVR8_WATCH_MAXLEN.
- * @return      1 if the watchpoint was set, 0 on error or if watchpoints
- *              are not supported in the selected configuration.
+ * @param len   Number of bytes to watch starting at addr, typically
+ *              sizeof(variable); 1 to AVR8_WATCH_MAXLEN.
+ * @return      Watchpoint ID > 0 if the watchpoint was set (or an existing watchpoint
+ *                on the same address was updated);
+ *              0 if no free watchpoint slot is available, the parameters are invalid,
+ *                debug_init() was not called or watchpoints are not supported
+ *                in the current mode.
  */
 uint8_t debug_watch(const volatile void* addr, uint8_t len)
 {
 #if AVR8_LOC_WATCH_IS_AVAIL
 	uint8_t cSREG;
-	bool_t ok;
+	uint8_t watchpt_id;
 
 	if (!gdb_ctx)
 		return 0;	/* debug_init() not called yet */
 
 	cSREG = SREG;	/* store SREG value */
 	cli();			/* the stub ISR must not access the watchpoints meanwhile */
-	ok = gdb_insert_watch((uint16_t)(uintptr_t)addr, len);
-	if (ok)
+	watchpt_id = gdb_insert_watch((uint16_t)(uintptr_t)addr, len);
+	if (watchpt_id)
 		gdb_enable_swinterrupt();	/* start checking after every instruction */
 	SREG = cSREG;	/* restore SREG value (I-bit) */
-	return ok;
+	return watchpt_id;
 #else
 	(void)addr;
 	(void)len;

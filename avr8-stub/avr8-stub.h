@@ -271,12 +271,24 @@ extern "C" {
 #ifndef AVR8_MAX_WATCHES
 	#define AVR8_MAX_WATCHES      (2)
 #endif
+#if AVR8_MAX_WATCHES < 0
+#  error AVR8_WATCH_MAXLEN must be >= 0
+#endif
+#if AVR8_MAX_WATCHES > 255
+   // Because we return watchpoint IDs 1..n in an uint8_t.
+   // Just to be safe. Probably the uC would be out of RAM before somebody exceeded that limit.
+#  error AVR8_WATCH_MAXLEN must be <= 255
+#endif
+
 
 /**
  * Maximum size in bytes of the memory area (variable) watched by one watchpoint.
  */
 #ifndef AVR8_WATCH_MAXLEN
 	#define AVR8_WATCH_MAXLEN     (4)
+#endif
+#if AVR8_WATCH_MAXLEN < 1
+#  error AVR8_WATCH_MAXLEN must be >= 1
 #endif
 
 /**
@@ -385,15 +397,16 @@ void debug_message(const char* msg);
  * - GDB does not know about watchpoints set by this function, so it reports
  *   the stop as a plain SIGTRAP.
  * - In stand-alone mode (AVR8_STANDALONE_WATCH == 1) the program is not stopped;
- *   the hit is recorded and can be read with debug_watch_get_hit().
+ *   the hit is recorded and can be read with debug_watch_get_hit() later.
  *
  * @param addr  RAM address of the memory to watch, typically &variable.
  * @param len   Number of bytes to watch starting at addr, typically
  *              sizeof(variable); 1 to AVR8_WATCH_MAXLEN.
- * @return      1 if the watchpoint was set (or an existing watchpoint on the
- *              same address was updated); 0 if no free watchpoint slot is
- *              available, the parameters are invalid, debug_init() was not
- *              called or watchpoints are not supported in the current mode.
+ * @return      Watchpoint ID > 0 if the watchpoint was set (or an existing watchpoint
+ *                on the same address was updated);
+ *              0 if no free watchpoint slot is available, the parameters are invalid,
+ *                debug_init() was not called or watchpoints are not supported
+ *                in the current mode.
  */
 uint8_t debug_watch(const volatile void* addr, uint8_t len);
 
@@ -426,30 +439,28 @@ uint8_t debug_unwatch(const volatile void* addr);
  */
 typedef struct
 {
-	/** RAM address of the watchpoint which triggered (as passed to debug_watch()). */
-	uint16_t watch_addr;
-	/** Number of watched bytes. */
-	uint8_t len;
-	/** Value of the watched memory before the change (first len bytes valid). */
-	uint8_t old_value[AVR8_WATCH_MAXLEN];
-	/** Value of the watched memory after the change (first len bytes valid). */
-	uint8_t new_value[AVR8_WATCH_MAXLEN];
-	/** Byte address of the instruction FOLLOWING the one which changed the value.
-	 * The writing instruction is the one just before it. */
-	debug_code_addr_t pc;
-	/** Stack pointer of the program when the change was detected. */
-	uint16_t sp;
-	/** 1 if the value was changed by an interrupt handler of the program.
-	 * pc and backtrace then show the main program code which was interrupted,
-	 * not the ISR itself. 0 if changed by the code at pc. */
-	uint8_t in_isr;
-	/** Number of valid entries in backtrace[]. */
-	uint8_t depth;
-	/** Return addresses found on the stack (byte addresses), innermost caller
-	 * first. Each address points just after a call instruction; resolve it
-	 * with: avr-addr2line -f -e <program.elf> <address>
-	 * The backtrace is found by a heuristic stack scan, see avr8-stub.c. */
-	debug_code_addr_t backtrace[AVR8_BACKTRACE_DEPTH];
+	uint16_t watch_addr;                  // RAM address of the watchpoint which triggered
+	                                      //   (as passed to debug_watch()).
+	uint8_t watchpt_id;                   // ID of the watchpoint which triggered
+	                                      //   (as returned by debug_watch()).
+	uint8_t len;                          // Number of watched bytes.
+	uint8_t old_value[AVR8_WATCH_MAXLEN]; // Value of the watched memory before the change
+	                                      //   (first len bytes valid).
+	uint8_t new_value[AVR8_WATCH_MAXLEN]; // Value of the watched memory after  the change
+	                                      //   (first len bytes valid).
+	debug_code_addr_t pc;                 // Byte address of the instruction FOLLOWING the one
+	                                      //   which changed the value. The writing instruction
+	                                      //   is the one just before it.
+	uint16_t sp;                          // Stack pointer of the program when change was detected.
+	uint8_t in_isr;                       // 1 if the value was changed by an interrupt handler of
+	                                      //   the program. pc and backtrace then show the main
+	                                      //   program code which was interrupted, not the ISR itself.
+	                                      // 0 if changed by the code at pc. */
+	uint8_t depth;                        // Number of valid entries in backtrace[].
+	debug_code_addr_t backtrace[AVR8_BACKTRACE_DEPTH]; // Return addresses found on the stack
+	                     // (byte addresses), innermost caller first. Each address points just after
+	                     // a call instruction; resolve it with: avr-addr2line -f -e <program.elf> <address>
+	                     // The backtrace is found by a heuristic stack scan, see avr8-stub.c.
 } debug_watch_hit_t;
 
 /**
