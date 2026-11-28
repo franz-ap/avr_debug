@@ -1740,6 +1740,7 @@ static bool_t gdb_remove_watch (uint16_t addr)
  * @return  TRUE if the value of a watched memory area has changed
  *          (GDB mode: the program should stop), FALSE otherwise.
  */
+__attribute__((optimize("-Os")))  // Runs in ISR, must be as fast as possible.
 static bool_t gdb_check_watches (void)
 {
 	uint8_t i;
@@ -1780,18 +1781,17 @@ static bool_t gdb_check_watches (void)
  * @param w  The watchpoint whose value has changed; w->old still contains
  *           the value before the change.
  */
+__attribute__((optimize("-Os")))  // Runs in ISR, must be as fast as possible.
 static void gdb_record_watch_hit (struct gdb_watch *w)
 {
-	debug_watch_hit_t *h = &gdb_watch_last_hit;
-
-	h->watch_addr = w->addr;
-	h->len        = w->len;
-	memcpy (h->old_value, w->old,               w->len);
-	memcpy (h->new_value, (const void*)w->addr, w->len);
-	h->pc         = (debug_code_addr_t)((uint32_t)gdb_ctx->pc << 1);	/* word -> byte address */
-	h->sp         = gdb_ctx->sp;
-	h->in_isr     = gdb_watch_in_isr;
-	h->depth      = gdb_backtrace (h->backtrace, AVR8_BACKTRACE_DEPTH, gdb_ctx->sp);
+	gdb_watch_last_hit.watch_addr = w->addr;
+	gdb_watch_last_hit.len        = w->len;
+	memcpy (gdb_watch_last_hit.old_value, w->old,               w->len);
+	memcpy (gdb_watch_last_hit.new_value, (const void*)w->addr, w->len);
+	gdb_watch_last_hit.pc         = (debug_code_addr_t)((uint32_t)gdb_ctx->pc << 1);	/* word -> byte address */
+	gdb_watch_last_hit.sp         = gdb_ctx->sp;
+	gdb_watch_last_hit.in_isr     = gdb_watch_in_isr;
+	gdb_watch_last_hit.depth      = gdb_backtrace (gdb_watch_last_hit.backtrace, AVR8_BACKTRACE_DEPTH, gdb_ctx->sp);
 
 	if (gdb_watch_hit_cnt < 255)
 		gdb_watch_hit_cnt++;
@@ -1817,6 +1817,7 @@ static void gdb_record_watch_hit (struct gdb_watch *w)
  *                   first free byte, so the scan starts at sp + 1.
  * @return           Number of entries stored in bt.
  */
+__attribute__((optimize("-Os")))  // Runs in ISR, must be as fast as possible.
 static uint8_t gdb_backtrace (debug_code_addr_t *bt, uint8_t max_depth, uint16_t sp)
 {
 	uint8_t depth = 0;
@@ -1854,6 +1855,7 @@ static uint8_t gdb_backtrace (debug_code_addr_t *bt, uint8_t max_depth, uint16_t
  * @return          TRUE if the instruction preceding ret_addr is CALL, RCALL,
  *                  ICALL or EICALL; FALSE otherwise.
  */
+__attribute__((optimize("-Os")))  // Runs in ISR, must be as fast as possible.
 static bool_t gdb_is_return_address (uint32_t ret_addr)
 {
 	uint16_t op;
@@ -1882,6 +1884,7 @@ static bool_t gdb_is_return_address (uint32_t ret_addr)
  * @param word_addr  Flash WORD address (byte address / 2).
  * @return           The 16-bit word stored at this address.
  */
+__attribute__((optimize("-Os")))  // Runs in ISR, must be as fast as possible.
 static uint16_t gdb_read_flash_word(uint32_t word_addr)
 {
 #if (FLASHEND > 0xFFFF)
