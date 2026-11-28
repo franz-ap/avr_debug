@@ -885,6 +885,7 @@ static char* gdb_str_packetsz = "PacketSize=" STR_VAL(AVR8_MAX_BUFF_HEX);
  * smaller if load-via-debugger is not enabled.
  * For Flash mode using optiboot make the stack larger, see Flash page buffer below,
  */
+#ifndef GDB_STACKSIZE
 #if (AVR8_LOAD_SUPPORT == 1)
 	#define GDB_STACKSIZE 	(144)
 #else
@@ -904,7 +905,8 @@ static char* gdb_str_packetsz = "PacketSize=" STR_VAL(AVR8_MAX_BUFF_HEX);
 		/* stack size for writing to flash with Optiboot, see note below */
 		#define GDB_STACKSIZE 	((uint16_t)(140 + SPM_PAGESIZE))
 	#endif
-#endif
+#endif  // AVR8_LOAD_SUPPORT
+#endif  // ifndef GDB_STACKSIZE
 
 /* Note on stack size with writing to flash using Optiboot do_spm().
  * SPM_PAGESIZE is flash page size in bytes.
