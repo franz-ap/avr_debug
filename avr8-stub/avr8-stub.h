@@ -336,6 +336,54 @@ extern "C" {
 	#define AVR8_BACKTRACE_DEPTH  (8)
 #endif
 
+/**
+ * Canary watchpoint: watch a large free RAM area (typically the gap between
+ * the heap and the stack) for stray writes, see debug_watch_canary().
+ * 1 - compiles debug_watch_canary(), debug_unwatch_canary() and
+ *     debug_canary_status(). Requires AVR8_LOCAL_WATCH_SUPPORT >= 2.
+ *     The canary watchpoint occupies one of the AVR8_MAX_WATCHES slots and
+ *     needs no additional RAM; AVR8_WATCH_MAXLEN must be at least 4.
+ * 0 - no canary watchpoint (saves flash).
+ */
+#ifndef AVR8_CANARY_WATCH
+	#define AVR8_CANARY_WATCH  (0)
+#endif
+
+/**
+ * Canary watchpoint: value used to fill the watched area.
+ * Avoid 0x00 and 0xFF - these are the values most often written by bugs.
+ * A stray write of exactly this value cannot be detected.
+ */
+#ifndef AVR8_CANARY_VALUE
+	#define AVR8_CANARY_VALUE  (0xA5)
+#endif
+
+/**
+ * Canary watchpoint: number of bytes checked per check (i.e. after every
+ * instruction of the program). The area is checked piece by piece in a
+ * round robin manner, so a stray write is detected up to about
+ * (area size / AVR8_CANARY_CHUNK) instructions late: the reported address of
+ * the damaged byte is exact, but PC and backtrace may show code executed
+ * a little later than the writing instruction.
+ * 0 - check the whole area every time: PC and backtrace are exact, but the
+ *     program runs extremely slowly (thousands of CPU cycles per instruction).
+ */
+#ifndef AVR8_CANARY_CHUNK
+	#define AVR8_CANARY_CHUNK  (16)
+#endif
+
+/**
+ * Canary watchpoint: number of bytes directly below the lowest stack pointer
+ * seen so far which are NOT checked. The stub sees the stack pointer only
+ * while interrupts are enabled; stack used deeper than that while interrupts
+ * are disabled (function calls inside cli()/ATOMIC_BLOCK sections) would
+ * otherwise be reported as stray writes. Increase this if you get hits
+ * just below the stack.
+ */
+#ifndef AVR8_CANARY_STACK_MARGIN
+	#define AVR8_CANARY_STACK_MARGIN  (16)
+#endif
+
 /* Derived: 1 if watchpoints are supported in the current configuration. Do not change. */
 #if AVR8_LOCAL_WATCH_SUPPORT > 0
    #if (AVR8_BREAKPOINT_MODE == 1) && (AVR8_MAX_WATCHES > 0)
@@ -420,6 +468,63 @@ uint8_t debug_watch(const volatile void* addr, uint8_t len);
  *              or watchpoints are not supported in the current mode.
  */
 uint8_t debug_unwatch(const volatile void* addr);
+
+#if AVR8_CANARY_WATCH
+/**
+ * Set a canary watchpoint: fill a free RAM area with AVR8_CANARY_VALUE and
+ * report every byte in it which no longer contains this value.
+ * Intended to find stray writes into the free RAM between heap and stack.
+ * - The upper end follows the stack: when the stack grows into the area,
+ *   the area shrinks silently (no hit). The lowest stack pointer seen so far
+ *   minus AVR8_CANARY_STACK_MARGIN bytes is the upper limit.
+ * - The lower end follows the heap: when malloc() moves the heap end (__brkval)
+ *   into the area, the area shrinks silently (no hit).
+ * - A hit reports the address of the damaged byte (watch_addr), the canary
+ *   value (old_value) and the found value (new_value), len = 1.
+ *   Stand-alone mode: the byte is refilled with the canary value afterwards,
+ *   so the area keeps its size and repeated stray writes are counted.
+ *   GDB mode: the program stops with a plain SIGTRAP (GDB does not know this
+ *   watchpoint); the damaged byte is left as is and becomes the new upper end
+ *   of the area (see debug_canary_status()).
+ * - With AVR8_CANARY_CHUNK > 0 a hit is detected some instructions late,
+ *   see there.
+ * - Only one canary watchpoint can exist; calling this function again
+ *   replaces it. It occupies one of the AVR8_MAX_WATCHES slots.
+ * - debug_init() must have been called before.
+ *
+ * @param start  First byte of the area, or NULL for the current end of the
+ *               heap (__brkval, or the heap start if malloc() was not used yet).
+ * @param end    First byte AFTER the area, or NULL for the current stack pointer
+ *               minus the safety margin. Values above that limit are reduced to
+ *               it, so the live stack is never overwritten.
+ * @return       Watchpoint ID > 0 on success (as in debug_watch_hit_t::watchpt_id);
+ *               0 if the area is empty or invalid, no watchpoint slot is free,
+ *               debug_init() was not called or watchpoints are not supported
+ *               in the current mode.
+ */
+uint8_t debug_watch_canary(void* start, void* end);
+
+/**
+ * Remove the canary watchpoint set by debug_watch_canary().
+ * No parameters.
+ *
+ * @return  1 if the canary watchpoint was removed, 0 if none was set.
+ */
+uint8_t debug_unwatch_canary(void);
+
+/**
+ * Get the current limits of the area watched by the canary watchpoint.
+ * The limits move while the program runs (heap and stack growth).
+ * lo is the current heap end (or start), hi tells you the stack high water mark
+ * (lowest stack pointer seen) minus the safety margin.
+ *
+ * @param lo  Receives the address of the first watched byte. May be NULL.
+ * @param hi  Receives the address of the first byte after the watched area.
+ *            May be NULL.
+ * @return    1 if a canary watchpoint is active (lo/hi written), 0 otherwise.
+ */
+uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi);
+#endif	/* AVR8_CANARY_WATCH */
 #endif	/* AVR8_LOCAL_WATCH_SUPPORT >= 2 */
 
 #if AVR8_STANDALONE_WATCH
@@ -441,6 +546,7 @@ typedef struct
 {
 	uint16_t watch_addr;                  // RAM address of the watchpoint which triggered
 	                                      //   (as passed to debug_watch()).
+	                                      //   Canary watchpoint: address of the damaged byte.
 	uint8_t watchpt_id;                   // ID of the watchpoint which triggered
 	                                      //   (as returned by debug_watch()).
 	uint8_t len;                          // Number of watched bytes.
