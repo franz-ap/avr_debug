@@ -161,6 +161,7 @@ void setup (void)
   setName ("Init");
 
 # if AVR8_LOCAL_WATCH_SUPPORT >= 2
+  // Add a watchpoint for the variable, that will be overwritten by the demo bug.
   if (debug_watch (&settings.mode, sizeof(settings.mode)))
     INFO_MSG ("Local watchpoint 'mode' added successfully.\n");
   else
