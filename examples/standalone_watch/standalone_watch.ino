@@ -36,7 +36,7 @@
 //
 #include <string.h>
 #include <Arduino.h>
-#include <avr8-stub.h>
+#include <avr_debugger.h>  // For convenience functions. Will also #include <avr8-stub.h>
 
 #if !defined(AVR8_STANDALONE_WATCH) || (! AVR8_STANDALONE_WATCH)
   #warning Please set AVR8_STANDALONE_WATCH to 1 in your makefile or in the library file avr8-stub.h, if you want the stand-alone demonstration.
@@ -68,6 +68,7 @@ Settings settings;
 const char* const names[] = { "Anna", "Bob", "Kimberly", "Max" };
 const uint8_t NAME_COUNT = sizeof(names) / sizeof(names[0]);
 
+static uint32_t demo_vari = 567;
 
 
 // The buggy function: no length check.
@@ -96,9 +97,9 @@ __attribute__((noinline)) void nextUser (uint8_t index)
 #if AVR8_STANDALONE_WATCH
 void printHit (uint8_t count, const debug_watch_hit_t& hit)
 {
-  Serial.print (F("Watchpoint hit ("));
-  Serial.print (count);
-  Serial.println (F("x since last query):"));
+  Serial.print (F("Watchpoint #")); Serial.print (hit.watchpt_id);
+  Serial.print (F(" hit.  ("));     Serial.print (count);
+  Serial.println (F(" Wp hit since last query)"));
 
   Serial.print (F("  address 0x"));
   Serial.print (hit.watch_addr, HEX);
@@ -161,11 +162,26 @@ void setup (void)
   setName ("Init");
 
 # if AVR8_LOCAL_WATCH_SUPPORT >= 2
-  // Add a watchpoint for the variable, that will be overwritten by the demo bug.
-  if (debug_watch (&settings.mode, sizeof(settings.mode)))
-    INFO_MSG ("Local watchpoint 'mode' added successfully.\n");
+  // Add a watchpoint for demo_vari, just to have more than one watchpoint and to
+  // show the convenience function dbg_watch.
+  uint8_t watchpt_id_demo1;
+  if (watchpt_id_demo1 = dbg_watch (demo_vari))
+  {
+    INFO_MSG ("Local watchpoint for 'demo_vari' with ID "); INFO_MSG (watchpt_id_demo1);
+    INFO_MSG (" added successfully.\n");
+  }
   else
-    INFO_MSG ("debug_watch() FAILED - check configuration\n");
+    INFO_MSG ("dbg_watch(demo_vari) FAILED - check configuration\n");
+
+  // Add a watchpoint for the variable, that will be overwritten by the demo bug.
+  uint8_t watchpt_id_mode;
+  if (watchpt_id_mode = debug_watch (&settings.mode, sizeof(settings.mode)))
+  {
+    INFO_MSG ("Local watchpoint for 'mode' with ID "); INFO_MSG (watchpt_id_mode);
+    INFO_MSG (" added successfully.\n");
+  }
+  else
+    INFO_MSG ("debug_watch(mode) FAILED - check configuration\n");
 # endif
 } // setup
 
@@ -176,6 +192,8 @@ void loop (void)
   static uint8_t    user = 0;
 
   nextUser (user++);             // Every 4th call corrupts settings.mode
+  if (user > 25  &&  (user & 0x0001))
+    demo_vari++;
 
 # if AVR8_STANDALONE_WATCH
   debug_watch_hit_t hit;

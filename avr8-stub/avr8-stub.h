@@ -272,12 +272,12 @@ extern "C" {
 	#define AVR8_MAX_WATCHES      (2)
 #endif
 #if AVR8_MAX_WATCHES < 0
-#  error AVR8_WATCH_MAXLEN must be >= 0
+#  error AVR8_MAX_WATCHES must be >= 0
 #endif
 #if AVR8_MAX_WATCHES > 255
    // Because we return watchpoint IDs 1..n in an uint8_t.
    // Just to be safe. Probably the uC would be out of RAM before somebody exceeded that limit.
-#  error AVR8_WATCH_MAXLEN must be <= 255
+#  error AVR8_MAX_WATCHES must be <= 255
 #endif
 
 

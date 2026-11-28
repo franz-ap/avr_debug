@@ -247,34 +247,44 @@ avr8-stub stand-alone watchpoint example
 ========================================
 Running in stand-alone debug mode.
 setName (Init)
-Local watchpoint 'mode' added successfully.
+Local watchpoint for 'demo_vari' with ID 1 added successfully.
+Local watchpoint for 'mode' with ID 2 added successfully.
 demo 0, uptime: 0 s: setName (Anna)
-demo 1, uptime: 1 s: setName (Bob)
-demo 2, uptime: 2 s: setName (Kimberly)
-Watchpoint hit (1x since last query):
-  address 0x1BD, 1 byte(s)
+demo 1, uptime: 2 s: setName (Bob)
+demo 2, uptime: 3 s: setName (Kimberly)
+Watchpoint #2 hit.  (1 Wp hit since last query)
+  address 0x231, 1 byte(s)
   value   0x3 -> 0x0
-  pc 0x1DD6  sp 0x88D
-  backtrace: 0xA20 0xA9A 0x4ADA 0x6674 0x41C0 0xCEA 0x44A8 0x16C2
-demo 3, uptime: 5 s: setName (Max)
-demo 4, uptime: 6 s: setName (Anna)
-demo 5, uptime: 8 s: setName (Bob)
-demo 6, uptime: 9 s: setName (Kimberly)
-Watchpoint hit (1x since last query):
-  address 0x1BD, 1 byte(s)
-  value   0x3 -> 0x0
-  pc 0x1DD6  sp 0x88D
-  backtrace: 0xA20 0xA9A 0x4ADA 0x6674 0x41C0 0xCEA 0x14E8 0x16C2
-demo 7, uptime: 12 s: setName (Max)
+  pc 0x1E1E  sp 0x88C
+  backtrace: 0xA2A 0xAA4 0x4ADA 0x4066 0x6674 0x6674 0x41C0 0xD74
+demo 3, uptime: 7 s: setName (Max)
+demo 4, uptime: 8 s: setName (Anna)
+demo 5, uptime: 10 s: setName (Bob)
+...
+demo 26, uptime: 56 s: setName (Kimberly)
+Watchpoint #1 hit.  (2 Wp hit since last query)
+  address 0x100, 4 byte(s)
+  value   0x38 0x2 0x0 0x0 -> 0x39 0x2 0x0 0x0
+  pc 0xD96  sp 0x8D7
+  backtrace: 0x8C4 0x177A 0x32E
+demo 27, uptime: 59 s: setName (Max)
 ...
 ```
 
-This shows, that after demo line 2 a data modification 0x3 -> 0x0 at address 0x1BD was detected. Watchpoint hit.
+This shows, that after demo line 2 a data modification 0x3 -> 0x0 at address 0x231 was detected. Watchpoint hit.
 It also shows, that millis() and Serial still work.
 
-Using avr-addr2line, we can find out, where those addresses belong to:
+The program runs slower than normal. The more and longer watchpoints you add, the slower it will be.
+Note: All watchpoints have to be checked after <u>every</u> microprocessor instruction.
+So, better *debug_unwatch()* the ones, that you do not need anymore.
+
+After demo line 26, both watchpoints triggered, but only the latest event's details were displayed.
+Note: The output happens 'long' after the event. Right when it happens, we store the latest details, overwriting previous information. Remembering all details of all events would cost too much RAM.
+
+Using avr-addr2line, we can find out, where those addresses belong to.
+The PC after demo line 2:
 ```
-avr-addr2line -f -C -e standalone_debugdemo_af 0x1DD6
+avr-addr2line -f -C -e standalone_debugdemo_af 0x1E1E
 strcpy
 ??:?
 ```
@@ -283,24 +293,15 @@ We see: strcpy modified the byte in question. "??:?" ... We do not know the sour
 Who called strcpy? Let's decode the backtrace.
 Here is the whole story:
 ```
-avr-addr2line -f -C -e standalone_debugdemo_af 0x1DD6 0xA20 0xA9A 0x4ADA 0x6674 0x41C0 0xCEA 0x44A8 0x16C2
-strcpy
-??:?
-setName(char const*)
-avr_debug/examples/standalone_watch/standalone_watch.ino:81
-nextUser(unsigned char)
-avr_debug/examples/standalone_watch/standalone_watch.ino:91
-??
-??:0
-??
-??:0
-??
-??:0
-loop
-avr_debug/examples/standalone_watch/standalone_watch.ino:181
-??
-??:0
-main
-hardware/arduino/avr/cores/arduino/main.cpp:47
+avr-addr2line -p -f -C -e standalone_debugdemo_af 0x1E1E 0xA2A 0xAA4 0x4ADA 0x4066 0x6674 0x6674 0x41C0 0xD74
+strcpy at ??:?
+setName(char const*) at avr_debug/examples/standalone_watch/standalone_watch.ino:82
+nextUser(unsigned char) at avr_debug/examples/standalone_watch/standalone_watch.ino:92
+?? ??:0
+?? ??:0
+?? ??:0
+?? ??:0
+?? ??:0
+loop at avr_debug/examples/standalone_watch/standalone_watch.ino:195
 ```
 We see, that the above mentioned heuristic returned a bit too much information. But that is easy to skip and we have all details, that we need to fix the problem.

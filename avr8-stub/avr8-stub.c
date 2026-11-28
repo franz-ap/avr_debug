@@ -671,7 +671,7 @@ struct gdb_context
 #if AVR8_STANDALONE_WATCH
 /* Number of watchpoint hits since the last debug_watch_get_hit() call (saturates at 255) */
 static volatile uint8_t gdb_watch_hit_cnt;
-/* Data of the last watchpoint hit, read by debug_watch_get_hit() */
+/* Data of the last watchpoint hit, can be read by debug_watch_get_hit() */
 static debug_watch_hit_t gdb_watch_last_hit;
 /* Contains 1 while the stub checks for changes made by an interrupt handler of the program */
 static uint8_t gdb_watch_in_isr;
@@ -718,7 +718,7 @@ static uint8_t safe_pgm_read_byte(uint32_t rom_addr_b);
 #endif
 
 #if AVR8_STANDALONE_WATCH
-	static void gdb_record_watch_hit(struct gdb_watch *w);
+	static void gdb_record_watch_hit(struct gdb_watch *w, uint8_t w_id);
 	static uint8_t gdb_backtrace(debug_code_addr_t *bt, uint8_t max_depth, uint16_t sp);
 	static bool_t gdb_is_return_address(uint32_t ret_addr);
 	static uint16_t gdb_read_flash_word(uint32_t word_addr);
@@ -1749,7 +1749,7 @@ static bool_t gdb_check_watches (void)
 	for (i = 0, w = gdb_ctx->watches; i < AVR8_MAX_WATCHES; i++, w++) {
 		if (w->addr && memcmp(w->old, (const void*)w->addr, w->len) != 0) {
 #if AVR8_STANDALONE_WATCH
-			gdb_record_watch_hit(w);
+			gdb_record_watch_hit(w, i+1);
 #else
 			gdb_ctx->watch_hit = w->addr;
 #endif
@@ -1778,13 +1778,15 @@ static bool_t gdb_check_watches (void)
  * gdb_ctx->sp describe the interrupted program.
  * The reference value of the watchpoint is NOT updated here.
  *
- * @param w  The watchpoint whose value has changed; w->old still contains
- *           the value before the change.
+ * @param w    The watchpoint whose value has changed; w->old still contains
+ *             the value before the change.
+ * @param w_id The ID of that watchpoint.
  */
 __attribute__((optimize("-Os")))  // Runs in ISR, must be as fast as possible.
-static void gdb_record_watch_hit (struct gdb_watch *w)
+static void gdb_record_watch_hit (struct gdb_watch *w, uint8_t w_id)
 {
 	gdb_watch_last_hit.watch_addr = w->addr;
+	gdb_watch_last_hit.watchpt_id = w_id;
 	gdb_watch_last_hit.len        = w->len;
 	memcpy (gdb_watch_last_hit.old_value, w->old,               w->len);
 	memcpy (gdb_watch_last_hit.new_value, (const void*)w->addr, w->len);
@@ -2791,7 +2793,7 @@ uint8_t debug_unwatch(const volatile void* addr)
  *
  * @param hit   Pointer to a structure which receives the data of the last hit;
  *              written only if the return value is not 0. May be NULL.
- * @return      Number of hits since the previous call (saturates at 255);
+ * @return      Number of watchpoint hits in total since the previous call (saturates at 255)
  *              0 if no watchpoint has triggered.
  */
 uint8_t debug_watch_get_hit(debug_watch_hit_t* hit)
