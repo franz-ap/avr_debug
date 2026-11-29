@@ -274,15 +274,16 @@ extern "C" {
 #if AVR8_MAX_WATCHES < 0
 #  error AVR8_MAX_WATCHES must be >= 0
 #endif
-#if AVR8_MAX_WATCHES > 255
-   // Because we return watchpoint IDs 1..n in an uint8_t.
+#if AVR8_MAX_WATCHES > 127
+   // Must be < 255 because we return watchpoint IDs 1..n in an uint8_t.
    // Just to be safe. Probably the uC would be out of RAM before somebody exceeded that limit.
-#  error AVR8_MAX_WATCHES must be <= 255
+   // Must be even smaller, <128, because the highest bit is used as canary watchpoint indicator.
+#  error AVR8_MAX_WATCHES must be <= 127
 #endif
 
 
 /**
- * Maximum size in bytes of the memory area (variable) watched by one watchpoint.
+ * Maximum size in bytes of the memory area (usually a variable) watched by one watchpoint.
  */
 #ifndef AVR8_WATCH_MAXLEN
 	#define AVR8_WATCH_MAXLEN     (4)
@@ -290,6 +291,14 @@ extern "C" {
 #if AVR8_WATCH_MAXLEN < 1
 #  error AVR8_WATCH_MAXLEN must be >= 1
 #endif
+#if AVR8_WATCH_MAXLEN > 254   // len=255 is reserved for Canary watching: GDB_IS_CANARY ... len == GDB_WATCH_CANARY_MARK.
+#  error AVR8_WATCH_MAXLEN must be <= 254
+#endif
+
+/* Value of gdb_watch.len which marks the canary watchpoint. A normal watchpoint
+   never has this length, because it is greater than AVR8_WATCH_MAXLEN. */
+#define GDB_WATCH_CANARY_MARK	(0xFF)
+
 
 /**
  * Local watchpoint handling "main switch":
@@ -304,6 +313,8 @@ extern "C" {
  * 2 - Local watchpoint handling enabled,
  *     compiles 'debug_watch()' / 'debug_unwatch()' functions in addition.
  *     The debugged application program can add/remove watchpoints itself.
+ * 3 - All of the above plus Canary watch enabled:
+ *     Compiles debug_watch_canary() / debug_unwatch_canary() in addition.
  */
 #ifndef AVR8_LOCAL_WATCH_SUPPORT
 	#define AVR8_LOCAL_WATCH_SUPPORT  (0)
@@ -314,7 +325,7 @@ extern "C" {
  * 1 - The stub does not use the UART at all (the program can use Serial itself)
  *     and does not communicate with GDB. Only local watchpoints work:
  *     When a watchpoint triggers, the stub records the watchpoint, the PC and
- *     a backtrace and lets the program continue. The program can query the
+ *     a backtrace, then lets the program continue. The program can query the
  *     last hit with debug_watch_get_hit().
  *     Requires AVR8_BREAKPOINT_MODE 1, AVR8_LOAD_SUPPORT 0, AVR8_MAX_WATCHES > 0
  *     and AVR8_LOCAL_WATCH_SUPPORT >= 2.
@@ -336,17 +347,35 @@ extern "C" {
 	#define AVR8_BACKTRACE_DEPTH  (8)
 #endif
 
+/* Derived: '1' if local watchpoints are supported in the current configuration. Do not change. */
+#if AVR8_LOCAL_WATCH_SUPPORT > 0
+   #if (AVR8_BREAKPOINT_MODE == 1) && (AVR8_MAX_WATCHES > 0)
+      #define AVR8_LOC_WATCH_IS_AVAIL    (1)   /* Do not change. */
+   #else
+      #define AVR8_LOC_WATCH_IS_AVAIL    (0)   /* Do not change. */
+      #warning You requested AVR8_LOCAL_WATCH_SUPPORT, but this is not supported in the current configuration. Only for RAM breakpoints and AVR8_MAX_WATCHES > 0. This is perfectly ok, if you wanted it that way.
+   #endif
+#else
+   #define    AVR8_LOC_WATCH_IS_AVAIL    (0)   /* Do not change. */
+#endif
+
 /**
- * Canary watchpoint: watch a large free RAM area (typically the gap between
- * the heap and the stack) for stray writes, see debug_watch_canary().
- * 1 - compiles debug_watch_canary(), debug_unwatch_canary() and
- *     debug_canary_status(). Requires AVR8_LOCAL_WATCH_SUPPORT >= 2.
- *     The canary watchpoint occupies one of the AVR8_MAX_WATCHES slots and
- *     needs no additional RAM; AVR8_WATCH_MAXLEN must be at least 4.
- * 0 - no canary watchpoint (saves flash).
+ * Canary watchpoints available?             Derived. Do not change.
+ * Watch a large free RAM area (typically the gap between the heap and the stack)
+ * for stray writes, see debug_watch_canary().
+ * 1 - Compiles debug_watch_canary(), debug_unwatch_canary() and
+ *     debug_canary_status().
+ *     Each canary watchpoint occupies one of the AVR8_MAX_WATCHES slots and
+ *     needs no additional RAM.
+ * 0 - No canary watchpoints (saves flash).
  */
-#ifndef AVR8_CANARY_WATCH
-	#define AVR8_CANARY_WATCH  (0)
+#if (AVR8_LOCAL_WATCH_SUPPORT >= 3)  &&  AVR8_LOC_WATCH_IS_AVAIL
+	#define AVR8_CANARY_WATCH_IS_AVAIL  (1)   /* Do not change. */
+	#if AVR8_WATCH_MAXLEN < 4   // 4 = 2*sizeof(uint16_t) in struct gdb_watch - union - struct canary
+		#warning Info: Canary watching is enabled. So, you could increase AVR8_WATCH_MAXLEN without using additional RAM.
+	#endif
+#else
+	#define AVR8_CANARY_WATCH_IS_AVAIL  (0)   /* Do not change. */
 #endif
 
 /**
@@ -365,12 +394,23 @@ extern "C" {
  * (area size / AVR8_CANARY_CHUNK) instructions late: the reported address of
  * the damaged byte is exact, but PC and backtrace may show code executed
  * a little later than the writing instruction.
- * 0 - check the whole area every time: PC and backtrace are exact, but the
+ * 0 - Check the whole area every time: PC and backtrace are exact, but the
  *     program runs extremely slowly (thousands of CPU cycles per instruction).
+ *     Can be useful, if the problem occurs early in the program run.
+ * Note about >0: If the approximate address of the problem code is not enough
+ *     but 0 would make you wait too long, you could use these two steps:
+ *     a) AVR8_CANARY_CHUNK e.g. 64 ... finds the exact address and value, but
+ *                                      PC is a little bit wrong.
+ *     b) Then set a 1-byte watchpoint to the address found in a) to get the
+ *        exact PC address right behind the problem source code line.
  */
 #ifndef AVR8_CANARY_CHUNK
-	#define AVR8_CANARY_CHUNK  (16)
+	#define AVR8_CANARY_CHUNK  (64)
 #endif
+#if AVR8_CANARY_CHUNK < 1
+	#error Invalid AVR8_CANARY_CHUNK size. Must be >= 1.
+#endif
+
 
 /**
  * Canary watchpoint: number of bytes directly below the lowest stack pointer
@@ -383,18 +423,10 @@ extern "C" {
 #ifndef AVR8_CANARY_STACK_MARGIN
 	#define AVR8_CANARY_STACK_MARGIN  (16)
 #endif
-
-/* Derived: 1 if watchpoints are supported in the current configuration. Do not change. */
-#if AVR8_LOCAL_WATCH_SUPPORT > 0
-   #if (AVR8_BREAKPOINT_MODE == 1) && (AVR8_MAX_WATCHES > 0)
-      #define AVR8_LOC_WATCH_IS_AVAIL    (1)   /* Do not change. */
-   #else
-      #define AVR8_LOC_WATCH_IS_AVAIL    (0)   /* Do not change. */
-      #warning You requested AVR8_LOCAL_WATCH_SUPPORT, but this is not supported in the current configuration. Only for RAM breakpoints and AVR8_MAX_WATCHES > 0. This is perfectly ok, if you wanted it that way.
-   #endif
-#else
-   #define    AVR8_LOC_WATCH_IS_AVAIL    (0)   /* Do not change. */
+#if AVR8_CANARY_STACK_MARGIN < 0
+	#error Invalid AVR8_CANARY_STACK_MARGIN. Must be >= 0.
 #endif
+
 
 
 /**
@@ -468,8 +500,9 @@ uint8_t debug_watch(const volatile void* addr, uint8_t len);
  *              or watchpoints are not supported in the current mode.
  */
 uint8_t debug_unwatch(const volatile void* addr);
+#endif	/* AVR8_LOCAL_WATCH_SUPPORT >= 2 */
 
-#if AVR8_CANARY_WATCH
+#if AVR8_CANARY_WATCH_IS_AVAIL
 /**
  * Set a canary watchpoint: fill a free RAM area with AVR8_CANARY_VALUE and
  * report every byte in it which no longer contains this value.
@@ -518,14 +551,13 @@ uint8_t debug_unwatch_canary(void);
  * lo is the current heap end (or start), hi tells you the stack high water mark
  * (lowest stack pointer seen) minus the safety margin.
  *
- * @param lo  Receives the address of the first watched byte. May be NULL.
- * @param hi  Receives the address of the first byte after the watched area.
+ * @param lo  Out: Receives the address of the first watched byte. May be NULL.
+ * @param hi  Out: Receives the address of the first byte after the watched area.
  *            May be NULL.
  * @return    1 if a canary watchpoint is active (lo/hi written), 0 otherwise.
  */
 uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi);
-#endif	/* AVR8_CANARY_WATCH */
-#endif	/* AVR8_LOCAL_WATCH_SUPPORT >= 2 */
+#endif	/* AVR8_CANARY_WATCH_IS_AVAIL */
 
 #if AVR8_STANDALONE_WATCH
 /**
@@ -539,16 +571,20 @@ uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi);
 #endif
 
 /**
- * Information about the last watchpoint hit in stand-alone mode.
+ * Information about the latest watchpoint hit in stand-alone mode.
  * Filled by debug_watch_get_hit().
- */
+ * You can use IS_CANARY_WATCHPOINT(hit_info) to find out, if it
+ * is about a canary watchpoint (true) or a standard watchpoint (false). */
+#if AVR8_CANARY_WATCH_IS_AVAIL
+	#define AVR8_IS_CANARY_WATCHPOINT(hit_info) ((hit_info).watchpt_id & 0x80)
+#endif
 typedef struct
 {
 	uint16_t watch_addr;                  // RAM address of the watchpoint which triggered
 	                                      //   (as passed to debug_watch()).
 	                                      //   Canary watchpoint: address of the damaged byte.
 	uint8_t watchpt_id;                   // ID of the watchpoint which triggered
-	                                      //   (as returned by debug_watch()).
+	                                      //   (as returned by debug_watch() or debug_watch_canary()).
 	uint8_t len;                          // Number of watched bytes.
 	uint8_t old_value[AVR8_WATCH_MAXLEN]; // Value of the watched memory before the change
 	                                      //   (first len bytes valid).

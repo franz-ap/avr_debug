@@ -359,9 +359,9 @@ typedef uint8_t bool_t;
 #endif
 
 /* Check the configuration of the canary watchpoint */
-#if AVR8_CANARY_WATCH
+#if AVR8_CANARY_WATCH_IS_AVAIL
 	#if ! (AVR8_LOCAL_WATCH_SUPPORT >= 2)
-		#error AVR8_CANARY_WATCH requires AVR8_LOCAL_WATCH_SUPPORT >= 2.
+		#error AVR8_CANARY_WATCH_IS_AVAIL requires AVR8_LOCAL_WATCH_SUPPORT >= 2.
 	#endif
 	#if (AVR8_CANARY_VALUE < 0) || (AVR8_CANARY_VALUE > 255)
 		#error AVR8_CANARY_VALUE must be a byte value (0 to 255).
@@ -372,8 +372,6 @@ typedef uint8_t bool_t;
 	#if (AVR8_CANARY_STACK_MARGIN < 0) || (AVR8_CANARY_STACK_MARGIN > 1024)
 		#error AVR8_CANARY_STACK_MARGIN must be between 0 and 1024.
 	#endif
-	/* The size of the canary data versus AVR8_WATCH_MAXLEN is checked by a
-	   _Static_assert after the definition of struct gdb_watch. */
 #endif
 
 /*
@@ -635,11 +633,11 @@ struct gdb_watch
 	uint16_t addr;                    /* RAM address of the watched memory; 0 = slot is free */
 	                                  /* Canary watchpoint: first byte of the area (lo)      */
 	uint8_t  len;                     /* Number of bytes watched: 1 .. AVR8_WATCH_MAXLEN     */
-	                                  /* Canary watchpoint: GDB_WATCH_CANARY_MARK            */
+	                                  /* Canary watchpoint:       GDB_WATCH_CANARY_MARK      */
 	union {
 		uint8_t old[AVR8_WATCH_MAXLEN];  /* Last known value of the watched memory           */
-#if AVR8_CANARY_WATCH
-		struct {                      /* Canary watchpoint only (len == GDB_WATCH_CANARY_MARK): */
+#if AVR8_CANARY_WATCH_IS_AVAIL
+		struct {                      /* Canary watchpoint only (len==GDB_WATCH_CANARY_MARK) */
 			uint16_t hi;              /*   first byte AFTER the area                         */
 			uint16_t cursor;          /*   next byte to check (AVR8_CANARY_CHUNK > 0)        */
 		} canary;
@@ -647,21 +645,21 @@ struct gdb_watch
 	};
 };
 
-#if AVR8_CANARY_WATCH
-/* Value of gdb_watch.len which marks the canary watchpoint. A normal watchpoint
-   never has this length, because it is greater than AVR8_WATCH_MAXLEN. */
-#define GDB_WATCH_CANARY_MARK	(0xFF)
-#define GDB_IS_CANARY(w)		((w)->len == GDB_WATCH_CANARY_MARK)
+#if AVR8_CANARY_WATCH_IS_AVAIL
+/* The value GDB_WATCH_CANARY_MARK of gdb_watch.len which marks a canary watchpoint.
+ * A normal watchpoint never has this length, because it is greater than AVR8_WATCH_MAXLEN. */
+#  define GDB_IS_CANARY(w)		((w)->len == GDB_WATCH_CANARY_MARK)
 
 /* The canary data must fit into old[], otherwise the union and thus the RAM
    requirement of every watchpoint slot would grow. The check uses the real
    field sizes, so it stays correct if the address type is ever changed.
    (Note: RAM addresses are 16 bits on all supported MCUs, also on the
    ATmega2560 - only its flash (code) addresses are longer.) */
-_Static_assert(sizeof(((struct gdb_watch*)0)->old) >= sizeof(((struct gdb_watch*)0)->canary),
-	"AVR8_CANARY_WATCH: AVR8_WATCH_MAXLEN is too small for the canary data (2 RAM addresses = 4 bytes). Increase AVR8_WATCH_MAXLEN.");
+   // Changed to a more friendly #warning Info: you could increase AVR8_WATCH_MAXLEN ...
+   //_Static_assert(sizeof(((struct gdb_watch*)0)->old) >= sizeof(((struct gdb_watch*)0)->canary),
+	//"AVR8_CANARY_WATCH_IS_AVAIL: AVR8_WATCH_MAXLEN is too small for the canary data (2 RAM addresses = 4 bytes). Increase AVR8_WATCH_MAXLEN.");
 #else
-#define GDB_IS_CANARY(w)		(0)
+#  define GDB_IS_CANARY(w)		(0)
 #endif
 
 /* True if at least one watchpoint is set */
@@ -718,8 +716,9 @@ struct gdb_context
 static volatile uint8_t gdb_watch_hit_cnt;
 /* Data of the last watchpoint hit, can be read by debug_watch_get_hit() */
 static debug_watch_hit_t gdb_watch_last_hit;
-/* Contains 1 while the stub checks for changes made by an interrupt handler of the program */
-static uint8_t gdb_watch_in_isr;
+/* Contains 1 while the stub checks for changes made by an interrupt handler of the program,
+ *          0 otherwise. */
+static uint8_t gdb_watch_in_isr = 0;
 #endif
 
 
@@ -762,7 +761,7 @@ static uint8_t safe_pgm_read_byte(uint32_t rom_addr_b);
 	static bool_t gdb_check_watches(void);
 #endif
 
-#if AVR8_LOC_WATCH_IS_AVAIL && AVR8_CANARY_WATCH
+#if AVR8_LOC_WATCH_IS_AVAIL && AVR8_CANARY_WATCH_IS_AVAIL
 	static bool_t gdb_check_canary(struct gdb_watch *w, uint8_t w_id);
 	static uint16_t gdb_canary_heap_end(void);
 #endif
@@ -1800,7 +1799,7 @@ static bool_t gdb_check_watches (void)
 	for (i = 0, w = gdb_ctx->watches; i < AVR8_MAX_WATCHES; i++, w++) {
 		if (!w->addr)
 			continue;	/* free slot */
-#if AVR8_CANARY_WATCH
+#if AVR8_CANARY_WATCH_IS_AVAIL
 		if (GDB_IS_CANARY(w)) {
 			if (gdb_check_canary(w, i+1))
 				return TRUE;
@@ -1822,7 +1821,7 @@ static bool_t gdb_check_watches (void)
 
 
 
-#if AVR8_CANARY_WATCH
+#if AVR8_CANARY_WATCH_IS_AVAIL
 /* Number of bytes written below the program's stack pointer (gdb_ctx->sp) by
    the stub itself on every entry of the INTx ISR: the return address pushed by
    the CPU and r0 pushed by save_regs1(). These bytes are never part of the area. */
@@ -1870,7 +1869,7 @@ static uint16_t gdb_canary_heap_end (void)
  * - Stand-alone mode: record the hit (address of the damaged byte) and refill
  *   the byte with the canary value, so that the program can continue.
  * - GDB mode: make the damaged byte the new upper end of the area, so that the
- *   program does not stop again at once after continuing; the byte is left
+ *   program does not stop again right after continuing; the byte is left
  *   as is for inspection.
  *
  * @param w     The canary watchpoint slot (len == GDB_WATCH_CANARY_MARK).
@@ -1919,16 +1918,16 @@ static bool_t gdb_check_canary (struct gdb_watch *w, uint8_t w_id)
 #if AVR8_STANDALONE_WATCH
 	{
 		uint8_t canary = AVR8_CANARY_VALUE;
-		gdb_record_watch_hit((uint16_t)p, 1, &canary, w_id);
+		gdb_record_watch_hit((uint16_t)p, 1, &canary, (w_id + 0x7f));
 	}
 	*(uint8_t*)p = AVR8_CANARY_VALUE;	/* repair, keep watching the whole area */
 #else
 	(void)w_id;
-	w->canary.hi = (uint16_t)p;		/* GDB: stop once; leave the byte for inspection */
+	w->canary.hi = (uint16_t)p;		/* GDB: stop only once; leave the byte for inspection */
 #endif
 	return TRUE;
 }  // gdb_check_canary
-#endif	/* AVR8_CANARY_WATCH */
+#endif	/* AVR8_CANARY_WATCH_IS_AVAIL */
 #endif	/* AVR8_LOC_WATCH_IS_AVAIL */
 
 
@@ -2958,7 +2957,7 @@ uint8_t debug_unwatch(const volatile void* addr)
 
 
 
-#if AVR8_CANARY_WATCH
+#if AVR8_CANARY_WATCH_IS_AVAIL
 #if AVR8_LOC_WATCH_IS_AVAIL
 /* Number of bytes at the upper end of the area which debug_watch_canary()
    fills again with interrupts disabled, see there. */
@@ -3058,7 +3057,7 @@ uint8_t debug_watch_canary(void* start, void* end)
 		gdb_enable_swinterrupt();	/* start checking after every instruction */
 	}
 	SREG = cSREG;	/* restore SREG value (I-bit) */
-	return w ? w_id : 0;
+	return w ? (w_id + 0x7f) : 0;     // 0x7f: canary watchpoint indicator.
 #else
 	(void)start;
 	(void)end;
@@ -3107,8 +3106,8 @@ uint8_t debug_unwatch_canary(void)
  * Get the current limits of the area watched by the canary watchpoint.
  * See avr8-stub.h.
  *
- * @param lo  Receives the address of the first watched byte. May be NULL.
- * @param hi  Receives the address of the first byte after the area. May be NULL.
+ * @param lo  Out: Receives the address of the first watched byte. May be NULL.
+ * @param hi  Out: Receives the address of the first byte after the area. May be NULL.
  * @return    1 if a canary watchpoint is active (lo/hi written), 0 otherwise.
  */
 uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi)
@@ -3137,7 +3136,7 @@ uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi)
 	return 0;
 #endif
 }  // debug_canary_status
-#endif	/* AVR8_CANARY_WATCH */
+#endif	/* AVR8_CANARY_WATCH_IS_AVAIL */
 #endif	/* AVR8_LOCAL_WATCH_SUPPORT >= 2 */
 
 
