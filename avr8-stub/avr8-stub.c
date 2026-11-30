@@ -1918,7 +1918,7 @@ static bool_t gdb_check_canary (struct gdb_watch *w, uint8_t w_id)
 #if AVR8_STANDALONE_WATCH
 	{
 		uint8_t canary = AVR8_CANARY_VALUE;
-		gdb_record_watch_hit((uint16_t)p, 1, &canary, (w_id + 0x7f));
+		gdb_record_watch_hit((uint16_t)p, 1, &canary, (w_id | 0x80));
 	}
 	*(uint8_t*)p = AVR8_CANARY_VALUE;	/* repair, keep watching the whole area */
 #else
@@ -3057,7 +3057,7 @@ uint8_t debug_watch_canary(void* start, void* end)
 		gdb_enable_swinterrupt();	/* start checking after every instruction */
 	}
 	SREG = cSREG;	/* restore SREG value (I-bit) */
-	return w ? (w_id + 0x7f) : 0;     // 0x7f: canary watchpoint indicator.
+	return w ? (w_id | 0x80) : 0;     // 0x7f: canary watchpoint indicator.
 #else
 	(void)start;
 	(void)end;

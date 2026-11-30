@@ -407,8 +407,8 @@ extern "C" {
 #ifndef AVR8_CANARY_CHUNK
 	#define AVR8_CANARY_CHUNK  (64)
 #endif
-#if AVR8_CANARY_CHUNK < 1
-	#error Invalid AVR8_CANARY_CHUNK size. Must be >= 1.
+#if AVR8_CANARY_CHUNK < 0
+	#error Invalid AVR8_CANARY_CHUNK size. Must be >= 0.
 #endif
 
 

@@ -6,9 +6,8 @@ changes. There are three ways to use this feature:
 | Mode | Set by | What happens on a hit |
 |---|---|---|
 | GDB watchpoint | GDB command `watch var` | Program stops, GDB shows the old and new value |
-| Local watchpoint | Program calls `debug_watch()` | Program stops in GDB (SIGTRAP) |
-| Stand-alone | Program calls `debug_watch()`, no GDB | Hit and backtrace are recorded, program continues |
-| Canary watchpoint | Program calls `debug_watch_canary()` (GDB or stand-alone) | A stray write into a large free RAM area (e.g. between heap and stack) is reported like a watchpoint hit, see [Canary watchpoint](#canary-watchpoint) |
+| Local watchpoint, GDB connected | Program calls `debug_watch()` or `debug_watch_canary()` | Program stops in GDB (SIGTRAP) |
+| Stand-alone | Program calls `debug_watch()` or `debug_watch_canary()`, no GDB | Hit and backtrace are recorded, program continues |
 | (Disabled) | AVR8_LOCAL_WATCH_SUPPORT=0<br>No watchpoint handling on AVR side. GDB will probably fall back to software watchpoints, handled on GDB side: single stepping and memory check after each step. | Depends on GDB |
 
 ## How it works
@@ -104,19 +103,17 @@ Maybe it would work with some additional setup / configuration, e.g. for pin 2.
 But simavr has its own gdb mode anyway. So, you do not need avr_debug there.
 
 
-
 ## Configuration (avr8-stub.h)
 
 | Option | Default | Meaning |
 |---|---|---|
-| `AVR8_LOCAL_WATCH_SUPPORT` | 0 | Local watchpoint handling's "main switch":<br>`2:` Local watchpoint handling enabled, also compiles `debug_watch()` / `debug_unwatch()`. Application can add/remove watchpoints.<br>`1:` Local watchpoint handling enabled, only GDB can use it. Saves some flash space.<br>`0:` Local watchpoint handling disabled. Exactly like the pre-November-2026 version of avr8_stub. Saves flash space. GDB needs to handle watchpoints itself ("software watchpoints") and might refuse to set watchpoints.|
+| `AVR8_LOCAL_WATCH_SUPPORT` | 0 | Local watchpoint handling's "main switch":<br>`0:` Local watchpoint handling disabled. Exactly like the pre-November-2026 version of avr8_stub. Saves flash space. GDB needs to handle watchpoints itself ("software watchpoints") and might refuse to set watchpoints.<br>`1:` Local watchpoint handling enabled, only GDB can use it. Saves some flash space (compared to `2` and `3`).<br>`2:` Local watchpoint handling enabled, also compiles `debug_watch()` / `debug_unwatch()`. Application can add/remove watchpoints.<br>`3:` Like `2`, plus [Canary watchpoints](https://en.wikipedia.org/wiki/Buffer_overflow_protection#Canaries) enabled. Compiles `debug_watch_canary()` / `debug_unwatch_canary()` / `debug_canary_status()` in addition. A stray write into a large free RAM area (e.g. between heap and stack) is reported like a watchpoint hit. |
 | `AVR8_MAX_WATCHES` | 2 | Number of watchpoints that can be active at the same time. `0` removes the watchpoint support completely. |
 | `AVR8_WATCH_MAXLEN` | 4 | Maximum size of one watched variable / memory area in bytes. |
 | `AVR8_STANDALONE_WATCH` | 0 | `1:` Enables the stand-alone mode (see below). |
 | `AVR8_BACKTRACE_DEPTH` | 8 | Stand-alone mode: maximum number of backtrace entries to be recorded. |
-| `AVR8_CANARY_WATCH` | 0 | `1:` Compiles the canary watchpoint functions. Requires `AVR8_LOCAL_WATCH_SUPPORT 2` and `AVR8_WATCH_MAXLEN` >= 4. |
 | `AVR8_CANARY_VALUE` | 0xA5 | Value the canary area is filled with. |
-| `AVR8_CANARY_CHUNK` | 16 | Bytes of the canary area checked per instruction. `0` = whole area every time (exact PC, but very slow). |
+| `AVR8_CANARY_CHUNK` | 64 | Bytes of the canary area checked per instruction. `0` = whole area every time (finds exact PC, but very slow). |
 | `AVR8_CANARY_STACK_MARGIN` | 16 | Bytes below the lowest stack pointer seen which are not checked. |
 
 All options use `#ifndef`, so they can also be set as compiler flags
@@ -180,19 +177,19 @@ uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi);
   `end` is never above the current stack pointer minus a safety margin, so
   the live stack is not overwritten. The function returns the watchpoint ID,
   or 0 on failure.
-* `debug_unwatch_canary()` removes the canary watchpoint.
+* `debug_unwatch_canary()` removes <u>all</u> canary watchpoints.
+  Use `debug_unwatch_id()` to remove just one.
 * `debug_canary_status()` returns the current limits of the watched area.
   `hi` tells you the stack high-water mark. This is a nice side effect:
   the deepest stack usage of the program, minus `AVR8_CANARY_STACK_MARGIN`.
 
-The canary watchpoint uses one of the `AVR8_MAX_WATCHES` slots and needs no
+Each canary watchpoint uses one of the `AVR8_MAX_WATCHES` slots and needs no
 additional RAM: the area limits are stored in the slot's `old[]` bytes.
-Only one canary watchpoint can exist; calling `debug_watch_canary()` again
-replaces it.
+
 
 ### Heap and stack are allowed to grow
 
-The area is not fixed. Its limits follow the program:
+The canary area is not fixed. Its limits follow the program:
 
 * **Stack:** the stub sees the program's stack pointer after every instruction.
   When the stack grows into the area, the area shrinks silently. The upper
@@ -207,7 +204,7 @@ The area is not fixed. Its limits follow the program:
 
 Every other change of a byte in the area is a hit.
 
-### What a hit looks like
+### What a canary area hit looks like
 
 * Stand-alone mode: `debug_watch_get_hit()` returns `watch_addr` = address
   of the damaged byte, `len` = 1, `old_value[0]` = the canary value,
@@ -221,14 +218,14 @@ Every other change of a byte in the area is a hit.
   `debug_canary_status()`, or in GDB: `p/x ctx.watches` (the canary slot has
   `len = 255`, `canary.hi` is the address).
 
-### Speed: AVR8_CANARY_CHUNK
+### Speed: AVR8_CANARY_CHUNK > 0
 
 The check runs after every instruction. Checking 1 KB takes about 5000 CPU
 cycles, so a full check every time slows the program down by another factor
-of several thousands. Therefore the stub checks only `AVR8_CANARY_CHUNK` bytes
-per instruction, round robin. Consequences:
+of several thousands. Therefore the stub usually checks only `AVR8_CANARY_CHUNK`
+bytes per instruction, round robin. Consequences:
 
-* The **address** of the damaged byte is always exact.
+* The **address** of the damaged byte is still always exact.
 * The hit is detected up to (area size / `AVR8_CANARY_CHUNK`) instructions
   late, e.g. 1500 bytes / 16 = about 94 instructions. `pc` and backtrace may
   already show code executed after the stray write. Often it is still the
@@ -246,8 +243,9 @@ backtrace are exact, but the program becomes extremely slow.
 
 ### Limitations
 
-* A stray write of exactly `AVR8_CANARY_VALUE` is not detected. Do not use
-  `0x00` or `0xFF`, the most common values written by bugs.
+* A stray write of exactly `AVR8_CANARY_VALUE` is not detected.
+  Recommendation: Do not use `0x00` or `0xFF`, the most common values
+  written by bugs.
 * While interrupts are disabled, the stub does not run and does not see the
   stack pointer. If the program calls functions inside `cli()` / `ATOMIC_BLOCK`
   sections at a new maximum stack depth, this stack usage looks like a stray
@@ -264,7 +262,8 @@ backtrace are exact, but the program becomes extremely slow.
 
 ## Stand-alone mode
 
-This can be useful for applications, that need the (only) UART themselves. So, GDB cannot be connected.
+This can be useful for applications, that need the (only) UART themselves.
+So, GDB cannot be connected.
 
 Set `AVR8_STANDALONE_WATCH` to 1 to find memory corruption without a debugger.
 In this mode:
@@ -342,16 +341,16 @@ This heuristic has limits:
   the recorded hit.
 * If `in_isr` is 1, look for the culprit in your interrupt handlers.
 
+
+
 ### Example
 
-See `examples/standalone_watch/standalone_watch.ino`. It contains a classic
-off-by-one `strcpy()` that overwrites the struct field after a `char[8]`, and
+See *examples/standalone_watch/standalone_watch.ino*. It contains a classic
+off-by-one `strcpy()` bug, that overwrites the struct field after a `char[8]`, and
 prints the hit and backtrace over `Serial`.
-With `AVR8_CANARY_WATCH 1` (and `AVR8_MAX_WATCHES 3`) it also demonstrates the
-canary watchpoint: `wildWrite()` writes through a wild pointer into the free
-RAM every third loop.
 
-**Output:**
+
+**Output A: watchpoint demonstration**
 ```
 avr8-stub stand-alone watchpoint example
 ========================================
@@ -382,25 +381,25 @@ demo 27, uptime: 59 s: setName (Max)
 ```
 
 This shows, that after demo line 2 a data modification 0x3 -> 0x0 at address 0x231 was detected. Watchpoint hit.
-It also shows, that millis() and Serial still work.
+It also shows, that `millis()` and `Serial` still work.
 
 The program runs slower than normal. The more and longer watchpoints you add, the slower it will be.
 Note: All watchpoints have to be checked after <u>every</u> microprocessor instruction.
-So, better *debug_unwatch()* the ones, that you do not need anymore.
+So, better `debug_unwatch()` the ones, that you do not need anymore.
 
 After demo line 26, both watchpoints triggered, but only the latest event's details were displayed.
 Note: The output happens 'long' after the event. Right when it happens, we store the latest details, overwriting previous information. Remembering all details of all events would cost too much RAM.
 
-Using avr-addr2line, we can find out, where those addresses belong to.
+Using *avr-addr2line,* we can find out, where those addresses belong to.
 The PC after demo line 2:
 ```
 avr-addr2line -f -C -e standalone_debugdemo_af 0x1E1E
 strcpy
 ??:?
 ```
-We see: strcpy modified the byte in question. "??:?" ... We do not know the source code file name of strcpy.
+We see: `strcpy()` modified the byte in question. "??:?" means: We do not know the source code file name of `strcpy()`.
 
-Who called strcpy? Let's decode the backtrace.
+Who called `strcpy()`? Let's decode the backtrace.
 Here is the whole story:
 ```
 avr-addr2line -p -f -C -e standalone_debugdemo_af 0x1E1E 0xA2A 0xAA4 0x4ADA 0x4066 0x6674 0x6674 0x41C0 0xD74
@@ -415,3 +414,90 @@ nextUser(unsigned char) at avr_debug/examples/standalone_watch/standalone_watch.
 loop at avr_debug/examples/standalone_watch/standalone_watch.ino:195
 ```
 We see, that the above mentioned heuristic returned a bit too much information. But that is easy to skip and we have all details, that we need to fix the problem.
+
+
+
+**Output B: Canary watchpoint demonstration with AVR8_CANARY_CHUNK > 0 **
+With Canary watchpoints enabled, the program also demonstrates this additional feature:
+`wildWrite()` writes through a wild pointer into the free RAM every tenth loop.
+
+```
+avr8-stub stand-alone watchpoint example
+========================================
+Running in stand-alone debug mode.
+setName (Init)
+Local watchpoint for 'demo_vari' with ID 1 added successfully.
+Local watchpoint for 'mode' with ID 2 added successfully.
+Canary watchpoint(area) with ID 131, range: 0x0475 .. 0x08a4, added successfully.
+demo 0, uptime: 1 s: setName (Anna)
+demo 1, uptime: 4 s: setName (Bob)
+demo 2, uptime: 7 s: setName (Kimberly)
+...
+demo 7, uptime: 28 s: setName (Max)
+demo 8, uptime: 30 s: setName (Anna)
+Watchpoint #131 hit.  (1 Wp hit since last query)
+  canary watchpoint: stray write into the free RAM
+  Note: AVR8_CANARY_CHUNK is > 0. So, PC and backtrace below were recorded
+        several cycles AFTER that write.
+        Address and values are correct, but the PC is surely not accurate!
+        You may now want to set an exact watchpoint to that address to find
+        the exact PC and backtrace.
+        Alternatively, you could set AVR8_CANARY_CHUNK=0. That would make
+        your program run VERY slow.
+  address 0x68D, 1 byte(s)
+  value   0xA5 -> 0x9
+  pc 0x21DE  sp 0x8D5
+  backtrace: 0x10DE 0x3A1A 0x508
+demo 9, uptime: 38 s: setName (Bob)
+...
+```
+Again, *avr-addr2line* shows us the details behind the addresses:
+```
+avr-addr2line -p -C -f -e /tmp/latest_upl 0x21DE 0x10DE 0x3A1A 0x508
+debug_watch_get_hit at avr_debug/avr8-stub/avr8-stub.c:3159
+loop at avr_debug/examples/standalone_watch/standalone_watch.ino:259
+?? ??:0
+__do_global_ctors at ??:?
+```
+Like the note in the above output said: *"Address and values are correct, but the PC is surely not accurate."*
+If the PC and backtrace addresses are close enough to let you find the problem: Good. Otherwise you may want to follow the suggestion in the output ...
+
+
+
+**Output C: Canary watchpoint demonstration with AVR8_CANARY_CHUNK = 0 **
+
+Here we see the output of the alternative solution.
+Setting `AVR8_CANARY_CHUNK = 0` makes the program check the whole free RAM area between the end of the heap and the beginning of the stack after <u>every</u> instruction, finding the exact location of the problem.
+
+```
+avr8-stub stand-alone watchpoint example
+========================================
+Running in stand-alone debug mode.
+setName (Init)
+Local watchpoint for 'demo_vari' with ID 1 added successfully.
+Local watchpoint for 'mode' with ID 2 added successfully.
+Canary watchpoint(area) with ID 131, range: 0x0475 .. 0x08a4, added successfully.
+demo 0, uptime: 8 s: setName (Anna)
+demo 1, uptime: 36 s: setName (Bob)
+demo 2, uptime: 65 s: setName (Kimberly)
+...
+demo 7, uptime: 279 s: setName (Max)
+demo 8, uptime: 307 s: setName (Anna)
+Watchpoint #131 hit.  (1 Wp hit since last query)
+  canary watchpoint: stray write into the free RAM
+  address 0x68D, 1 byte(s)
+  value   0xA5 -> 0x9
+  pc 0xB4C  sp 0x8D5
+  backtrace: 0xEEE 0x18F8 0x382
+demo 9, uptime: 363 s: setName (Bob)
+...
+```
+This time, *avr-addr2line* shows us exactly, where the problem was:
+```
+avr-addr2line -p -C -f -e /tmp/latest_upl 0xB4C  0xEEE 0x18F8 0x382
+wildWrite(unsigned char) at avr_debug/examples/standalone_watch/standalone_watch.ino:116
+loop at avr_debug/examples/standalone_watch/standalone_watch.ino:253
+main at /home/apple_surf/arduino-1.8.10/hardware/arduino/avr/cores/arduino/main.cpp:47
+__do_global_ctors at ??:?
+```
+Looking at the uptime values, we see, that there was a 'price' for getting this result.

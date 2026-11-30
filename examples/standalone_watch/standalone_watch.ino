@@ -7,19 +7,20 @@
 // A watchpoint on settings.mode catches the write; the sketch prints the old
 // and new value, the PC and the backtrace over Serial.
 //
-// Optional second demo (AVR8_CANARY_WATCH 1): a canary watchpoint fills the
-// free RAM between heap and stack and watches it. wildWrite() writes through a
-// "wild" pointer into this area every 3rd call; the hit shows the address of
-// the damaged byte.
+// Optional second demo, if AVR8_LOCAL_WATCH_SUPPORT >= 3:
+// A canary watchpoint fills the free RAM between heap and stack and watches
+// it. wildWrite() writes through a "wild" pointer into this area every
+// 10th call. The hit shows the address of the damaged byte.
 //
 // Setup (see doc/watchpoints.md for details):
 // 1. Use the avr-debugger library with the watchpoint extension
 //    (avr8-stub.c, avr8-stub.h, avr_debugger.h).
 // 2. In the library's avr8-stub.h or in your makefile set
-//        #define AVR8_LOCAL_WATCH_SUPPORT (2)
-//        #define AVR8_STANDALONE_WATCH    (1)
+//        #define AVR8_LOCAL_WATCH_SUPPORT (2)   // Enable local watches, etc.
+//        #define AVR8_STANDALONE_WATCH    (1)   // Enable stand-alone mode.
 //    and for the canary demo in addition
-//        #define AVR8_CANARY_WATCH        (1)
+//        #define AVR8_LOCAL_WATCH_SUPPORT (3)   // Enable also canary watches
+//        #define AVR8_STANDALONE_WATCH    (1)   // Stand-alone, like before
 //        #define AVR8_MAX_WATCHES         (3)   // demo_vari, mode, canary
 //    Defining it in this sketch would NOT be enough, because the library's
 //    avr8-stub.c is compiled separately and never sees the sketch's defines.
@@ -32,14 +33,14 @@
 // 4. Upload and open the Serial Monitor at 115200 baud.
 //
 // To translate the printed addresses into function names and source lines,
-// run the below command on the .elf file of this sketch
+// run the below command on the .elf file of this sketch.
 // (Arduino IDE: Sketch > Export Compiled Binary, or enable verbose compile
 //               output to see the build folder):
 //     avr-addr2line -f -C -e standalone_watch.ino.elf 0x<pc> 0x<bt0> 0x<bt1> ...
 // Tip: the backtrace is most readable with compiler optimization turned off
 // (-O0, see platform.local.txt in the library); with -Os small functions
 // are inlined and do not show up as separate entries.
-// Note: This demo will probably only work with real hardware,
+// Note: This demo will probably only work on real hardware,
 //       not on a simulator (it would not report the data modification there).
 //
 #include <string.h>
@@ -78,9 +79,8 @@ const uint8_t NAME_COUNT = sizeof(names) / sizeof(names[0]);
 
 static uint32_t demo_vari = 567;
 
-#if AVR8_CANARY_WATCH
-uint8_t           canaryId = 0;       // watchpoint ID of the canary watchpoint
-volatile uint8_t* wildPtr  = NULL;    // simulated wild pointer into the free RAM
+#if AVR8_CANARY_WATCH_IS_AVAIL
+volatile uint8_t* wildPtr  = NULL;    // Simulated wild pointer into the free RAM
 #endif
 
 
@@ -106,13 +106,13 @@ __attribute__((noinline)) void nextUser (uint8_t index)
 
 
 
-#if AVR8_CANARY_WATCH
+#if AVR8_CANARY_WATCH_IS_AVAIL   // This is true, if AVR8_LOCAL_WATCH_SUPPORT is >= 3.
 // Second bug: a write through a wild pointer into the free RAM.
 // Real life: uninitialized pointer, pointer to a freed or out-of-scope object,
-// array index far out of range, ...
+//            array index far out of range, ...
 __attribute__((noinline)) void wildWrite (uint8_t count)
 {
-  if (wildPtr && (count % 3) == 2)
+  if (wildPtr && (count % 10) == 9)
     *wildPtr = count;                // BUG: writes into the free RAM
 } // wildWrite
 #endif
@@ -127,10 +127,18 @@ void printHit (uint8_t count, const debug_watch_hit_t& hit)
   Serial.print (F(" hit.  ("));     Serial.print (count);
   Serial.println (F(" Wp hit since last query)"));
 
-#if AVR8_CANARY_WATCH
-  if (hit.watchpt_id == canaryId)
+  #if AVR8_CANARY_WATCH_IS_AVAIL
+  if (AVR8_IS_CANARY_WATCHPOINT(hit))
+  {
     Serial.println (F("  canary watchpoint: stray write into the free RAM"));
-#endif
+    #if AVR8_CANARY_CHUNK > 0
+    Serial.println (F("  Note: AVR8_CANARY_CHUNK is > 0. So, PC and backtrace below were recorded several cycles AFTER that write."));
+    Serial.println (F("        Address and values are correct, but the PC is surely not accurate!"));
+    Serial.println (F("        You may now want to set an exact watchpoint to that address to find the exact PC and backtrace."));
+    Serial.println (F("        Alternatively, you could set AVR8_CANARY_CHUNK=0. That would make your program run VERY slow."));
+    #endif
+  }
+  #endif
   Serial.print (F("  address 0x"));
   Serial.print (hit.watch_addr, HEX);
   Serial.print (F(", "));
@@ -201,7 +209,7 @@ void setup (void)
     INFO_MSG (" added successfully.\n");
   }
   else
-    INFO_MSG ("dbg_watch(demo_vari) FAILED - check configuration\n");
+    INFO_MSG ("dbg_watch(demo_vari) FAILED - check configuration, e.g.: AVR8_WATCH_MAXLEN < sizeof(long)?\n");
 
   // Add a watchpoint for the variable, that will be overwritten by the demo bug.
   uint8_t watchpt_id_mode;
@@ -214,20 +222,22 @@ void setup (void)
     INFO_MSG ("debug_watch(mode) FAILED - check configuration\n");
 # endif
 
-# if AVR8_CANARY_WATCH
+# if AVR8_CANARY_WATCH_IS_AVAIL
   // Fill the free RAM between heap end and stack with canary values and watch it.
   uint16_t lo, hi;
-  canaryId = debug_watch_canary (NULL, NULL);
-  if (canaryId && debug_canary_status (&lo, &hi)) {
-    wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // somewhere in the middle
-#   if AVR8_STANDALONE_WATCH
-    Serial.print (F("Canary watchpoint with ID "));  Serial.print (canaryId);
-    Serial.print (F(" added: 0x"));                  Serial.print (lo, HEX);
-    Serial.print (F(" .. 0x"));                      Serial.println (hi - 1, HEX);
-#   endif
+  uint8_t  watchpt_id_canary = 0;       // watchpoint ID of the canary watchpoint
+  watchpt_id_canary = debug_watch_canary (NULL, NULL);
+  if (watchpt_id_canary && debug_canary_status (&lo, &hi))
+  {
+    wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // Somewhere in the middle
+    char buf[50];
+    INFO_MSG (F("Canary watchpoint(area) with ID "));
+    snprintf (buf, sizeof(buf), "%d, range: 0x%.4x .. 0x%.4x, ", watchpt_id_canary, lo, hi-1);
+    INFO_MSG (buf);
+    INFO_MSG ("added successfully.\n");
   }
   else
-    INFO_MSG ("debug_watch_canary() FAILED - check configuration (AVR8_MAX_WATCHES >= 3?)\n");
+    INFO_MSG ("debug_watch_canary() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
 # endif
 } // setup
 
@@ -237,11 +247,11 @@ void loop (void)
 {
   static uint8_t    user = 0;
 
-  nextUser (user++);             // Every 4th call corrupts settings.mode
-# if AVR8_CANARY_WATCH
-  wildWrite (user);              // Every 3rd call writes into the free RAM
+  nextUser (user++);                    // Every 4th call corrupts settings.mode.
+# if AVR8_CANARY_WATCH_IS_AVAIL
+  wildWrite (user);                     // Every 10th call writes into the free RAM.
 # endif
-  if (user > 25  &&  (user & 0x0001))
+  if (user > 25  &&  (user & 0x0001))   // After the 25th, every other loop updates demo_vari.
     demo_vari++;
 
 # if AVR8_STANDALONE_WATCH
