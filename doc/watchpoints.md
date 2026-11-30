@@ -421,7 +421,8 @@ We see, that the above mentioned heuristic returned a bit too much information. 
 
 
 
-**Output B: Canary watchpoint demonstration with AVR8_CANARY_CHUNK > 0 **
+**Output B: Canary watchpoint demonstration with AVR8_CANARY_CHUNK > 0**
+
 With Canary watchpoints enabled, the program also demonstrates this additional feature:
 `wildWrite()` writes through a wild pointer into the free RAM every tenth loop.
 
@@ -468,7 +469,7 @@ If the PC and backtrace addresses are close enough to let you find the problem: 
 
 
 
-**Output C: Canary watchpoint demonstration with AVR8_CANARY_CHUNK = 0 **
+**Output C: Canary watchpoint demonstration with AVR8_CANARY_CHUNK = 0**
 
 Here we see the output of the alternative solution.
 Setting `AVR8_CANARY_CHUNK = 0` makes the program check the whole free RAM area between the end of the heap and the beginning of the stack after <u>every</u> instruction, finding the exact location of the problem.
