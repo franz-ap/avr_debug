@@ -137,21 +137,24 @@ The application can add or remove watchpoints itself.
 ```c
 #include "avr8-stub.h"
 
-uint8_t debug_watch(const volatile void* addr, uint8_t len);
-uint8_t debug_unwatch(const volatile void* addr);
+uint8_t debug_watch (const volatile void* addr, uint8_t len);
+uint8_t debug_unwatch (const volatile void* addr);
 ```
 
 * `addr`: RAM address of the variable, normally `&variable`.
 * `len`: number of bytes to watch, normally `sizeof(variable)`,
   from 1 to `AVR8_WATCH_MAXLEN`.
-* Both functions return 1 on success and 0 on failure. Failure means no free
-  slot, invalid parameters, `debug_init()` was not called, or watchpoints
-  are not supported in this configuration.
+* Both functions return 0 on failure.
+  On success, `debug_watch()` returns a unique watchpoint ID > 0;
+  `debug_watch()` returns 1.
+  Failure means: no free slot, invalid parameters,
+  `debug_init()` was not called, or watchpoints are not supported
+  in this configuration.
 * Calling `debug_watch()` again on the same address updates the watchpoint.
   This also takes the current value as the new reference value.
 
 With `avr_debugger.h` you can use the macros `dbg_watch(var)` and
-`dbg_unwatch(var)` instead, for convenience. They expand to nothing unless `__DEBUG__` is defined.
+`dbg_unwatch(var)` instead, for convenience. They expand to 0 unless `__DEBUG__` is defined.
 
 Note:
 GDB does not know about watchpoints set by the application.
@@ -166,12 +169,12 @@ watchpoint. It fills a large area with a known value ("canary") and reports
 every byte that no longer contains it.
 
 ```c
-uint8_t debug_watch_canary(void* start, void* end);
-uint8_t debug_unwatch_canary(void);
-uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi);
+uint8_t debug_watch_canary (void* start, void* end);
+uint8_t debug_unwatch_canary (void);
+uint8_t debug_canary_status (uint16_t* lo, uint16_t* hi);
 ```
 
-* `debug_watch_canary(NULL, NULL)` fills the free RAM between the end of the
+* `debug_watch_canary (NULL, NULL)` fills the free RAM between the end of the
   heap and the stack, and starts watching it. You can also give the area
   explicitly. `start` is the first byte, `end` the first byte after the area.
   `end` is never above the current stack pointer minus a safety margin, so
@@ -231,8 +234,7 @@ bytes per instruction, round robin. Consequences:
   already show code executed after the stray write. Often it is still the
   same function or its caller.
 
-Recommended two-step procedure:
-
+**Recommended two-step procedure:**
 1. Run with the canary watchpoint and note the address of the damaged byte.
 2. If the bug hits the same address again, set a normal watchpoint
    `debug_watch((void*)addr, 1)` on it in the next run. That gives you the
@@ -275,11 +277,11 @@ In this mode:
   continues. Only the **last** hit is kept.
 * Interrupts of the program keep working. After each check, the stub briefly
   lets one pending interrupt run. Interrupt handlers of the program run on
-  the stub's internal stack (`GDB_STACKSIZE`, 160 bytes in this mode).
+  the stub's internal stack (default `GDB_STACKSIZE`: 160 bytes in this mode).
   Increase it if your interrupt handlers use a lot of stack.
 
 Requirements: `AVR8_BREAKPOINT_MODE 1`, `AVR8_LOAD_SUPPORT 0`,
-`AVR8_MAX_WATCHES > 0`, `AVR8_LOCAL_WATCH_SUPPORT 2`.
+`AVR8_MAX_WATCHES > 0`, `AVR8_LOCAL_WATCH_SUPPORT >= 2`.
 Other combinations stop the build with `#error`.
 
 ### Querying a hit
@@ -337,7 +339,9 @@ This heuristic has limits:
 * Watch the byte that gets corrupted and set the watchpoint after the last
   legitimate write, or remove it around legitimate writes with
   `debug_unwatch()` / `debug_watch()`.
-* Query `debug_watch_get_hit()` often. A later legitimate write overwrites
+  Alternatively, you could reset the hit after each legitimate write:
+  `(void)debug_watch_get_hit (NULL);`
+* Query `debug_watch_get_hit()` often. A later (legitimate) write overwrites
   the recorded hit.
 * If `in_isr` is 1, look for the culprit in your interrupt handlers.
 

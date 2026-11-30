@@ -309,7 +309,7 @@ extern "C" {
  *     might refuse to set watchpoints.
  * 1 - Local watchpoint handling enabled, but only GDB can use it.
  *     Saves some flash space.
- *     The dbg_watch()/dbg_unwatch() macros in avr_debugger.h then expand to nothing.
+ *     The dbg_watch()/dbg_unwatch() macros in avr_debugger.h then expand to 0.
  * 2 - Local watchpoint handling enabled,
  *     compiles 'debug_watch()' / 'debug_unwatch()' functions in addition.
  *     The debugged application program can add/remove watchpoints itself.
