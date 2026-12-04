@@ -3138,7 +3138,7 @@ uint8_t debug_watch_canary (void* start, void* end)
 	   the stack below SP and thus overwritten the upper end of the area:
 	   fill that part again. */
 	p = (volatile uint8_t*)((hi - lo > GDB_CANARY_REFILL) ? hi - GDB_CANARY_REFILL : lo);
-	memset ((void *)p, AVR8_CANARY_VALUE, (hi - p));  // We know: lo < hi, p < hi (see above).
+	memset ((void *)p, AVR8_CANARY_VALUE, (hi - (uint16_t)p));  // We know: lo < hi, p < hi (see above).
 
 	/* Take the first free slot */
 	w = gdb_first_free_wp_slot (&w_id);
