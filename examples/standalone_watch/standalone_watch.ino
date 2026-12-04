@@ -227,7 +227,7 @@ void setup (void)
   uint16_t lo, hi;
   uint8_t  watchpt_id_canary = 0;       // watchpoint ID of the canary watchpoint
   watchpt_id_canary = debug_watch_canary (NULL, NULL);
-  if (watchpt_id_canary && debug_canary_status (&lo, &hi))
+  if (watchpt_id_canary && debug_canary_status (0, &lo, &hi))
   {
     wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // Somewhere in the middle
     char buf[50];

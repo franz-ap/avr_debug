@@ -129,9 +129,10 @@ static void optiboot_page_read_raw(optiboot_addr_t address, uint8_t output_data[
 #endif
 
 
+/* Boolean data type. Only used here, internally. Externally available functions receive uint8_ts instead. */
 typedef uint8_t bool_t;
 #define FALSE 0
-#define TRUE 1
+#define TRUE  1
 
 /* For Arduino Mega flash breakpoints are only supported with the optiboot bootloader.
  * And load from debugger is not supported for Mega, so report this to the user */
@@ -631,15 +632,17 @@ void watchdogConfig(uint8_t x) {
 struct gdb_watch
 {
 	uint16_t addr;                    /* RAM address of the watched memory; 0 = slot is free */
-	                                  /* Canary watchpoint: first byte of the area (lo)      */
-	uint8_t  len;                     /* Number of bytes watched: 1 .. AVR8_WATCH_MAXLEN     */
+	                                  /* Canary watchpoints: Beginning of the watched area,  */
+	                                  /* i.e. address of the first byte of the area (start)  */
+	uint8_t  len;                     /* Standard watchpoint:                                */
+	                                  /*   Number of bytes watched: 1 .. AVR8_WATCH_MAXLEN   */
 	                                  /* Canary watchpoint:       GDB_WATCH_CANARY_MARK      */
 	union {
 		uint8_t old[AVR8_WATCH_MAXLEN];  /* Last known value of the watched memory           */
 #if AVR8_CANARY_WATCH_IS_AVAIL
 		struct {                      /* Canary watchpoint only (len==GDB_WATCH_CANARY_MARK) */
-			uint16_t hi;              /*   first byte AFTER the area                         */
-			uint16_t cursor;          /*   next byte to check (AVR8_CANARY_CHUNK > 0)        */
+			uint16_t hi;              /*   First byte AFTER the watched area (end)           */
+			uint16_t cursor;          /*   Next byte to check (for AVR8_CANARY_CHUNK > 0)    */
 		} canary;
 #endif
 	};
@@ -757,7 +760,8 @@ static uint8_t safe_pgm_read_byte(uint32_t rom_addr_b);
 
 #if AVR8_LOC_WATCH_IS_AVAIL
 	static bool_t gdb_insert_watch(uint16_t addr, uint8_t len);
-	static bool_t gdb_remove_watch(uint16_t addr);
+	static bool_t gdb_remove_watch_addr(uint16_t addr);
+	static bool_t gdb_remove_watch_slot(uint8_t slot_idx);
 	static bool_t gdb_check_watches(void);
 #endif
 
@@ -1679,8 +1683,9 @@ static void gdb_insert_remove_breakpoint(const uint8_t *buff)
 				gdb_send_reply("E51");	/* Unable to set watchpoint */
 		}
 		else {
-			gdb_remove_watch((uint16_t)rom_addr_b);
-			gdb_send_reply("OK");
+			(void)gdb_remove_watch_addr((uint16_t)rom_addr_b);  // Ignore possible error return code here ...
+			gdb_send_reply("OK");                               // ... Always send 'OK'. Here the final result counts more:
+			                                                    //     The requested watchpoint no longer exists. Fine.
 		}
 		break;
 	/* '3' (read) and '4' (access) watchpoints are not supported - see default */
@@ -1746,6 +1751,18 @@ static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len)
 
 
 /**
+ * Check, if we still need swinterrupt. Disable it, if not.
+ */
+static void chk_swint_still_reqd (void)
+{
+	/* If nothing else needs the interrupt after every instruction, stop it
+	 * so that the program runs at full speed again. */
+	if ( !gdb_ctx->singlestep_enabled && !gdb_ctx->breakpoint_enabled && !GDB_WATCH_ACTIVE() )
+		gdb_disable_swinterrupt();
+}  // chk_swint_still_reqd
+
+
+/**
  * Remove a watchpoint (used for GDB packet z2 and by debug_unwatch()).
  * Must be called with interrupts disabled (or from the stub itself).
  *
@@ -1754,23 +1771,45 @@ static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len)
  * @return      TRUE if the watchpoint was found and removed, FALSE otherwise.
  */
 __attribute__((optimize("-Os")))
-static bool_t gdb_remove_watch (uint16_t addr)
+static bool_t gdb_remove_watch_addr (uint16_t addr)
 {
 	uint8_t i;
 
 	if (addr == 0)
 		return FALSE;
 
-	for (i = 0; i < AVR8_MAX_WATCHES; i++) {
-		/* The canary watchpoint is only removed by debug_unwatch_canary() */
-		if (gdb_ctx->watches[i].addr == addr && !GDB_IS_CANARY(&gdb_ctx->watches[i])) {
-			gdb_ctx->watches[i].addr = 0;
-			gdb_ctx->watch_cnt--;
-			return TRUE;
-		}
-	}
+	for (i = 0; i < AVR8_MAX_WATCHES; i++)
+		if (gdb_ctx->watches[i].addr == addr     &&  // Slot with watchpoint address found
+			 (!GDB_IS_CANARY(&gdb_ctx->watches[i])))  // Canary watchpoints are only removed by debug_unwatch_canary() or debug_unwatch_id()
+			return gdb_remove_watch_slot (i);
 	return FALSE;
-}  // gdb_remove_watch
+}  // gdb_remove_watch_addr
+
+
+
+/**
+ * Remove (clear) a watchpoint slot.
+ * Must be called with interrupts disabled (or from the stub itself).
+ *
+ * @param slot_idx  Watchpoint slot index: 0 <= slot_idx < AVR8_MAX_WATCHES.
+ * @return          TRUE if the watchpoint was removed/cleared/"freed",
+ *                  FALSE otherwise: Invalid slot index,
+ *                                   Slot was not in use.
+ */
+__attribute__((optimize("-Os")))
+static bool_t gdb_remove_watch_slot (uint8_t slot_idx)
+{
+	if (slot_idx < AVR8_MAX_WATCHES     &&   // That's a valid slot index.
+		gdb_ctx->watches[slot_idx].addr  )   // The slot is in use.
+	{  // Clear that slot.
+		gdb_ctx->watches[slot_idx].addr = 0;  // Mark it 'unused/free'.
+		gdb_ctx->watches[slot_idx].len  = 0;  // Just for completeness. Clean up.
+		gdb_ctx->watch_cnt--;                 // One watchpoint less.
+		return TRUE;
+	}
+	else
+		return FALSE;
+}  // gdb_remove_watch_slot
 
 
 
@@ -2898,7 +2937,7 @@ void debug_message(const char* msg)
  *                debug_init() was not called or watchpoints are not supported
  *                in the current mode.
  */
-uint8_t debug_watch(const volatile void* addr, uint8_t len)
+uint8_t debug_watch (const volatile void* addr, uint8_t len)
 {
 #if AVR8_LOC_WATCH_IS_AVAIL
 	uint8_t cSREG;
@@ -2924,57 +2963,99 @@ uint8_t debug_watch(const volatile void* addr, uint8_t len)
 
 
 /**
- * Remove a watchpoint set by debug_watch() or by GDB.
- * See avr8-stub.h.
+ * Remove a (standard) watchpoint set by debug_watch() or by GDB.
  *
- * @param addr  RAM address the watchpoint was set on (same value as passed
+ * @param addr  RAM address the watchpoint was set on (the same value as passed
  *              to debug_watch()).
- * @return      1 if the watchpoint was found and removed, 0 otherwise.
+ * @return      1 if the watchpoint was found and removed,
+ *              0 otherwise: debug_init() not called.
+ *                           No/zero address given.
+ *                           No such watchpoint existed.
+ *                           Not a standard watchpoint, e.g. canary watchpoint.
+ *                           Watchpoints not supported in the current mode.
  */
-uint8_t debug_unwatch(const volatile void* addr)
+uint8_t debug_unwatch (const volatile void* addr)
 {
 #if AVR8_LOC_WATCH_IS_AVAIL
 	uint8_t cSREG;
-	bool_t ok;
 
-	if (!gdb_ctx)
-		return 0;	/* debug_init() not called yet */
+	if ((!gdb_ctx)  ||  // debug_init() not called yet.
+		 (!addr)      )  // No/zero address given. That cannot be a valid watchpoint.
+		return FALSE;
 
 	cSREG = SREG;	/* store SREG value */
 	cli();
-	ok = gdb_remove_watch((uint16_t)(uintptr_t)addr);
-	/* If nothing else needs the interrupt after every instruction, stop it
-	 * so that the program runs at full speed again. */
-	if ( !gdb_ctx->singlestep_enabled && !gdb_ctx->breakpoint_enabled && !GDB_WATCH_ACTIVE() )
-		gdb_disable_swinterrupt();
+
+	bool_t ok = gdb_remove_watch_addr ((uint16_t)addr);
+	chk_swint_still_reqd ();   // Do we still need the interrupt?
 	SREG = cSREG;	/* restore SREG value (I-bit) */
 	return ok;
 #else
 	(void)addr;
-	return 0;   /* Local watchpoints not supported (flash breakpoints or AVR8_MAX_WATCHES <= 0, ...) */
-#endif
+	return FALSE;   /* Local watchpoints not supported (flash breakpoints or AVR8_MAX_WATCHES <= 0, ...) */
+#endif  // AVR8_LOC_WATCH_IS_AVAIL
 }  // debug_unwatch
 
 
 
-#if AVR8_CANARY_WATCH_IS_AVAIL
+/**
+ * Remove a watchpoint, identified by the given ID.
+ * Unlike debug_unwatch(), this can remove any kind of watchpoint.
+ *
+ * @param watchpt_id  Watchpoint ID (as returned by debug_watch(), debug_watch_canary())
+ * @return            1 if the watchpoint was removed,
+ *                    0 otherwise: debug_init() not called.
+ *                                 Zero or invalid Watchpoint ID given.
+ *                                 No such watchpoint defined.
+ *                                 Watchpoints not supported in the current mode.
+ */
+uint8_t debug_unwatch_id (const uint8_t watchpt_id)
+{
 #if AVR8_LOC_WATCH_IS_AVAIL
+	uint8_t cSREG;
+	uint8_t j_slot_pl1 = watchpt_id & 0x0f;   // The low 4 bits of watchpt_id contain the slot index plus 1.
+	if ((!gdb_ctx)   ||  // debug_init() not called yet.
+		 (!j_slot_pl1) )  // Zero Watchpoint ID (or one with invalid slot index) given. That cannot be a valid watchpoint.
+		return FALSE;
+
+	cSREG = SREG;	/* store SREG value */
+	cli();
+	bool_t ok = gdb_remove_watch_slot (j_slot_pl1-1);
+	chk_swint_still_reqd ();   // Do we still need the interrupt?
+	SREG = cSREG;	/* restore SREG value (I-bit) */
+	return ok;
+#else
+	(void)addr;
+	return FALSE;   /* Local watchpoints not supported (flash breakpoints or AVR8_MAX_WATCHES <= 0, ...) */
+#endif  // AVR8_LOC_WATCH_IS_AVAIL
+}  // debug_unwatch_id
+
+
+
+#if AVR8_CANARY_WATCH_IS_AVAIL
 /* Number of bytes at the upper end of the area which debug_watch_canary()
    fills again with interrupts disabled, see there. */
 #define GDB_CANARY_REFILL	(128)
 
 /**
- * Canary watchpoint: find the slot of the canary watchpoint.
- * Must be called with interrupts disabled.
+ * Canary watchpoint: find the slot of the (first) canary watchpoint.
+ * Must be called with interrupts disabled
+ *    OR  ... if not, then verify later, after disabling interrupts, that the
+ *        returned slot pointer is *still* a canary watchpoint. This catches
+ *        the unlikely event, that an ISR of the application could change this
+ *        slot to non-canary or disable it.
  *
  * @param w_id  Receives the ID (slot index + 1) of the slot found. May be NULL.
- * Inlined: called with interrupts disabled, and a call would push its return
- * address below the stack pointer unseen by the stack tracking of the canary.
- *
  * @return      The canary watchpoint slot, or NULL if there is none.
  */
-__attribute__((always_inline))
-static inline struct gdb_watch* gdb_find_canary (uint8_t *w_id)
+// Inlined: called with interrupts disabled, and a call would push its return
+//    address below the stack pointer unseen by the stack tracking of the canary.
+//__attribute__((always_inline))  Not required anymore, if everybody follows
+//                                the rule above (verify "is canary" after cli())
+//                                Additionally, AVR8_CANARY_STACK_MARGIN provides
+//                                "safety" on the stack, to not get false watch hits.
+//                                This call would fit into those 16 bytes.
+static /*inline*/ struct gdb_watch* gdb_find_canary (uint8_t *w_id)
 {
 	uint8_t i;
 
@@ -2987,7 +3068,31 @@ static inline struct gdb_watch* gdb_find_canary (uint8_t *w_id)
 	}
 	return NULL;
 }  // gdb_find_canary
-#endif	/* AVR8_LOC_WATCH_IS_AVAIL */
+
+
+
+/**
+ * Find the first free watchpoint slot.
+ * @param w_id  Receives the ID (slot index + 1) of the slot found. May be NULL.
+ * @return      Pointer to the first free slot or
+ *              NULL=no free slots available.
+ */
+// Same thoughts about ISRs as for gdb_find_canary() apply here.
+// Taking it easy ... counting on AVR8_CANARY_STACK_MARGIN ... no inline.
+static struct gdb_watch* gdb_first_free_wp_slot (uint8_t *w_id)
+{
+	uint8_t i;
+
+	for (i = 0; i < AVR8_MAX_WATCHES; i++) {
+		if (! (gdb_ctx->watches[i].addr)) {
+			if (w_id)
+				*w_id = i + 1;
+			return &gdb_ctx->watches[i];
+		}
+	}
+	return NULL;
+}  // gdb_first_free_wp_slot
+#endif   // AVR8_CANARY_WATCH_IS_AVAIL
 
 
 
@@ -3000,9 +3105,9 @@ static inline struct gdb_watch* gdb_find_canary (uint8_t *w_id)
  *               minus the safety margin (higher values are reduced to that).
  * @return       Watchpoint ID > 0 on success; 0 on failure.
  */
-uint8_t debug_watch_canary(void* start, void* end)
+uint8_t debug_watch_canary (void* start, void* end)
 {
-#if AVR8_LOC_WATCH_IS_AVAIL
+#if AVR8_CANARY_WATCH_IS_AVAIL
 	uint8_t cSREG;
 	uint8_t i;
 	uint8_t w_id = 0;
@@ -3024,8 +3129,7 @@ uint8_t debug_watch_canary(void* start, void* end)
 
 	/* Fill the area. Interrupts stay enabled, because this takes a while
 	   (about 0.3 ms per KB at 16 MHz). */
-	for (p = (volatile uint8_t*)lo; p < (volatile uint8_t*)hi; p++)
-		*p = AVR8_CANARY_VALUE;
+	memset ((void *)lo, AVR8_CANARY_VALUE, (hi - lo));  // We know: lo < hi (see above).
 
 	cSREG = SREG;	/* store SREG value */
 	cli();			/* the stub ISR must not access the watchpoints meanwhile */
@@ -3034,27 +3138,17 @@ uint8_t debug_watch_canary(void* start, void* end)
 	   the stack below SP and thus overwritten the upper end of the area:
 	   fill that part again. */
 	p = (volatile uint8_t*)((hi - lo > GDB_CANARY_REFILL) ? hi - GDB_CANARY_REFILL : lo);
-	for ( ; p < (volatile uint8_t*)hi; p++)
-		*p = AVR8_CANARY_VALUE;
+	memset ((void *)p, AVR8_CANARY_VALUE, (hi - p));  // We know: lo < hi, p < hi (see above).
 
-	/* Replace an existing canary watchpoint, or take the first free slot */
-	w = gdb_find_canary(&w_id);
-	if (!w) {
-		for (i = 0; i < AVR8_MAX_WATCHES; i++) {
-			if (!gdb_ctx->watches[i].addr) {
-				w = &gdb_ctx->watches[i];
-				w_id = i + 1;
-				gdb_ctx->watch_cnt++;	/* new watchpoint */
-				break;
-			}
-		}
-	}
+	/* Take the first free slot */
+	w = gdb_first_free_wp_slot (&w_id);
 	if (w) {
+		gdb_ctx->watch_cnt++;	/* A new watchpoint */
 		w->len = GDB_WATCH_CANARY_MARK;
 		w->canary.hi = hi;
 		w->canary.cursor = lo;
 		w->addr = lo;
-		gdb_enable_swinterrupt();	/* start checking after every instruction */
+		gdb_enable_swinterrupt();	/* Start checking after every instruction */
 	}
 	SREG = cSREG;	/* restore SREG value (I-bit) */
 	return w ? (w_id | 0x80) : 0;     // 0x7f: canary watchpoint indicator.
@@ -3062,20 +3156,21 @@ uint8_t debug_watch_canary(void* start, void* end)
 	(void)start;
 	(void)end;
 	return 0;   /* Local watchpoints not supported (flash breakpoints or AVR8_MAX_WATCHES == 0, ...) */
-#endif
+#endif  // AVR8_CANARY_WATCH_IS_AVAIL
 }  // debug_watch_canary
 
 
 
 /**
- * Remove the canary watchpoint. See avr8-stub.h.
+ * Removes the first canary watchpoint.
+ * You may want to use debug_unwatch_id() instead, if you have more than one.
  * No parameters.
  *
  * @return  1 if the canary watchpoint was removed, 0 if none was set.
  */
-uint8_t debug_unwatch_canary(void)
+uint8_t debug_unwatch_canary (void)
 {
-#if AVR8_LOC_WATCH_IS_AVAIL
+#if AVR8_CANARY_WATCH_IS_AVAIL
 	uint8_t cSREG;
 	struct gdb_watch *w;
 
@@ -3097,46 +3192,75 @@ uint8_t debug_unwatch_canary(void)
 	return w ? 1 : 0;
 #else
 	return 0;
-#endif
+#endif  // AVR8_CANARY_WATCH_IS_AVAIL
 }  // debug_unwatch_canary
 
 
 
 /**
  * Get the current limits of the area watched by the canary watchpoint.
- * See avr8-stub.h.
+ * The limits move while the program runs (heap and stack growth),
+ * depending on canary watchpoint type.
+ * p_lo is the current heap end (or start), p_hi tells you the stack high water mark
+ * (lowest stack pointer seen) minus the safety margin.
  *
- * @param lo  Out: Receives the address of the first watched byte. May be NULL.
- * @param hi  Out: Receives the address of the first byte after the area. May be NULL.
- * @return    1 if a canary watchpoint is active (lo/hi written), 0 otherwise.
+ * @param watchpt_id In:  Watchpoint ID, for which you want details (as returned
+ *                        by debug_watch_canary()). Pass 0, if you do not know
+ *                        the ID or simply want to get the first canary wp.
+ * @param p_lo       Out: Receives the address of the first watched byte.
+ *                        May be NULL, e.g. if you only want the other value, hi.
+ * @param p_hi       Out: Receives the address of the first byte after the area.
+ *                        May be NULL, e.g. if you only want the other value, lo.
+ * @return           1 if the requested canary watchpoint is active (p_lo/p_hi written),
+ *                   0 otherwise: debug_init() not called.
+ *                                Invalid watchpoint ID given.
+ *                                No such canary watchpoint existed.
+ *                                Watchpoints not supported in the current mode.
  */
-uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi)
+uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi)
 {
-#if AVR8_LOC_WATCH_IS_AVAIL
+#if AVR8_CANARY_WATCH_IS_AVAIL
 	uint8_t cSREG;
 	struct gdb_watch *w;
 
 	if (!gdb_ctx)
 		return 0;	/* debug_init() not called yet */
 
+   if (watchpt_id)	{
+		// Watchpoint ID given. See, if it is valid.
+		if ((watchpt_id & 0x0f) <= AVR8_MAX_WATCHES)  {
+			w = &gdb_ctx->watches[(watchpt_id & 0x0f) - 1];
+			//if (! GDB_IS_CANARY(w))     // We need to check again, below, after cli().
+			                              // So, skip it here.
+			                              // Explanation: See gdb_find_canary() above.
+			//	w = NULL; // Not a canary watchpoint. Error. Done.
+		}
+		else
+			w = NULL;    // It was an invalid watchpoint ID. Error. Done.
+	}
+	else  // No watchpoint ID given. Search ...
+	   w = gdb_find_canary(NULL);
+
 	cSREG = SREG;	/* store SREG value */
 	cli();
-	w = gdb_find_canary(NULL);
+	// (Re-)check, that w is a canary watchpoint: Catch the unlikely event, that
+	// an ISR of the application could change this slot to non-canary or disabled.
+   if (w  && (! GDB_IS_CANARY(w)))
+		w = NULL; // Not a canary watchpoint. Error. Done.
 	if (w) {
-		if (lo)
-			*lo = w->addr;
-		if (hi)
-			*hi = w->canary.hi;
+		if (p_lo)
+			*p_lo = w->addr;
+		if (p_hi)
+			*p_hi = w->canary.hi;
 	}
 	SREG = cSREG;	/* restore SREG value (I-bit) */
-	return w ? 1 : 0;
+	return (w ? 1 : 0);
 #else
-	(void)lo;
-	(void)hi;
+	(void)p_lo;
+	(void)p_hi;
 	return 0;
-#endif
+#endif  // AVR8_CANARY_WATCH_IS_AVAIL
 }  // debug_canary_status
-#endif	/* AVR8_CANARY_WATCH_IS_AVAIL */
 #endif	/* AVR8_LOCAL_WATCH_SUPPORT >= 2 */
 
 

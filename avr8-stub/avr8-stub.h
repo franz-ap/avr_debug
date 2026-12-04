@@ -274,11 +274,12 @@ extern "C" {
 #if AVR8_MAX_WATCHES < 0
 #  error AVR8_MAX_WATCHES must be >= 0
 #endif
-#if AVR8_MAX_WATCHES > 127
+#if AVR8_MAX_WATCHES > 15
    // Must be < 255 because we return watchpoint IDs 1..n in an uint8_t.
    // Just to be safe. Probably the uC would be out of RAM before somebody exceeded that limit.
-   // Must be even smaller, <128, because the highest bit is used as canary watchpoint indicator.
-#  error AVR8_MAX_WATCHES must be <= 127
+   // Must be even smaller, <= 15, because the highest 4 bits are used as canary/special watchpoint indicator.
+   // Even that should be enough by far.
+#  error AVR8_MAX_WATCHES must be <= 15
 #endif
 
 
@@ -460,6 +461,7 @@ void breakpoint(void);
  */
 void debug_message(const char* msg);
 
+
 #if (AVR8_LOCAL_WATCH_SUPPORT >= 2)
 /**
  * Set a write watchpoint from within the debugged program.
@@ -490,16 +492,34 @@ void debug_message(const char* msg);
  */
 uint8_t debug_watch(const volatile void* addr, uint8_t len);
 
+
 /**
- * Remove a watchpoint set by debug_watch() or by GDB.
+* Remove a watchpoint set by debug_watch() or by GDB.
  *
- * @param addr  RAM address the watchpoint was set on (the same value as
- *              passed to debug_watch()).
- * @return      1 if a watchpoint on this address was found and removed;
- *              0 if no such watchpoint existed, debug_init() was not called
- *              or watchpoints are not supported in the current mode.
+ * @param addr  RAM address the watchpoint was set on (the same value as passed
+ *              to debug_watch()).
+ * @return      1 if the watchpoint was found and removed,
+ *              0 otherwise: debug_init() not called.
+ *                           No/zero address given.
+ *                           No such watchpoint existed.
+ *                           Not a standard watchpoint, e.g. canary watchpoint.
+ *                           Watchpoints not supported in the current mode.
  */
 uint8_t debug_unwatch(const volatile void* addr);
+
+
+/**
+ * Remove a watchpoint, identified by the given ID.
+ * Unlike debug_unwatch(), this can remove any kind of watchpoint.
+ *
+ * @param watchpt_id  Watchpoint ID (as returned by debug_watch(), debug_watch_canary())
+ * @return            1 if the watchpoint was removed,
+ *                    0 otherwise: debug_init() not called.
+ *                                 Zero or invalid Watchpoint ID given.
+ *                                 No such watchpoint defined.
+ *                                 Watchpoints not supported in the current mode.
+ */
+uint8_t debug_unwatch_id(const uint8_t watchpt_id);
 #endif	/* AVR8_LOCAL_WATCH_SUPPORT >= 2 */
 
 #if AVR8_CANARY_WATCH_IS_AVAIL
@@ -538,7 +558,8 @@ uint8_t debug_unwatch(const volatile void* addr);
 uint8_t debug_watch_canary(void* start, void* end);
 
 /**
- * Remove the canary watchpoint set by debug_watch_canary().
+ * Removes the first canary watchpoint.
+ * You may want to use debug_unwatch_id() instead, if you have more than one.
  * No parameters.
  *
  * @return  1 if the canary watchpoint was removed, 0 if none was set.
@@ -547,16 +568,25 @@ uint8_t debug_unwatch_canary(void);
 
 /**
  * Get the current limits of the area watched by the canary watchpoint.
- * The limits move while the program runs (heap and stack growth).
- * lo is the current heap end (or start), hi tells you the stack high water mark
+ * The limits move while the program runs (heap and stack growth),
+ * depending on canary watchpoint type.
+ * *p_lo is the current heap end (or start), *p_hi tells you the stack high water mark
  * (lowest stack pointer seen) minus the safety margin.
  *
- * @param lo  Out: Receives the address of the first watched byte. May be NULL.
- * @param hi  Out: Receives the address of the first byte after the watched area.
- *            May be NULL.
- * @return    1 if a canary watchpoint is active (lo/hi written), 0 otherwise.
+ * @param watchpt_id In:  Watchpoint ID, for which you want details (as returned
+ *                        by debug_watch_canary()). Pass 0, if you do not know
+ *                        the ID or simply want to get the first canary wp.
+ * @param p_lo       Out: Receives the address of the first watched byte.
+ *                        May be NULL.
+ * @param p_hi       Out: Receives the address of the first byte after the area.
+ *                        May be NULL.
+ * @return           1 if the requested canary watchpoint is active (p_lo/p_hi written),
+ *                   0 otherwise: debug_init() not called.
+ *                                Invalid watchpoint ID given.
+ *                                No such canary watchpoint existed.
+ *                                Watchpoints not supported in the current mode.
  */
-uint8_t debug_canary_status(uint16_t* lo, uint16_t* hi);
+uint8_t debug_canary_status(uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi);
 #endif	/* AVR8_CANARY_WATCH_IS_AVAIL */
 
 #if AVR8_STANDALONE_WATCH

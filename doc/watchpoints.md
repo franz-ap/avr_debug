@@ -137,16 +137,19 @@ The application can add or remove watchpoints itself.
 ```c
 #include "avr8-stub.h"
 
+// Add a watchpoint:
 uint8_t debug_watch (const volatile void* addr, uint8_t len);
+// Remove a watchpoint: by watched address or by ID
 uint8_t debug_unwatch (const volatile void* addr);
+uint8_t debug_unwatch_id (const uint8_t watchpt_id);
 ```
 
 * `addr`: RAM address of the variable, normally `&variable`.
 * `len`: number of bytes to watch, normally `sizeof(variable)`,
   from 1 to `AVR8_WATCH_MAXLEN`.
-* Both functions return 0 on failure.
+* These three functions return 0 on failure.
   On success, `debug_watch()` returns a unique watchpoint ID > 0;
-  `debug_watch()` returns 1.
+  `debug_unwatch()` and `debug_unwatch_id()` return 1.
   Failure means: no free slot, invalid parameters,
   `debug_init()` was not called, or watchpoints are not supported
   in this configuration.
@@ -166,28 +169,38 @@ A normal watchpoint watches at most `AVR8_WATCH_MAXLEN` bytes. To find a bug
 that writes *somewhere* into the free RAM (wild pointer, pointer to a freed
 or out-of-scope object, array index far out of range), use the canary
 watchpoint. It fills a large area with a known value ("canary") and reports
-every byte that no longer contains it.
+every byte that later no longer contains it.
 
 ```c
+// Add a canary watchpoint:
 uint8_t debug_watch_canary (void* start, void* end);
+// Remove the first canary watchpoint:
 uint8_t debug_unwatch_canary (void);
-uint8_t debug_canary_status (uint16_t* lo, uint16_t* hi);
+// Retrieve the current limits of the watched area:
+uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi);
 ```
 
 * `debug_watch_canary (NULL, NULL)` fills the free RAM between the end of the
   heap and the stack, and starts watching it. You can also give the area
-  explicitly. `start` is the first byte, `end` the first byte after the area.
-  `end` is never above the current stack pointer minus a safety margin, so
-  the live stack is not overwritten. The function returns the watchpoint ID,
-  or 0 on failure.
-* `debug_unwatch_canary()` removes <u>all</u> canary watchpoints.
-  Use `debug_unwatch_id()` to remove just one.
+  explicitly. `start` is the first byte, `end` the first byte <u>after</u> the area.
+  `end` is never above the current stack pointer minus a safety margin.
+  Your input would be adjusted otherwise. So, the live stack is not overwritten.
+  The function returns the watchpoint ID, or 0 on failure.
+* `debug_unwatch_canary()` removes the first canary watchpoint.
+  You may want to use `debug_unwatch_id()` instead, if you have more than one.
 * `debug_canary_status()` returns the current limits of the watched area.
-  `hi` tells you the stack high-water mark. This is a nice side effect:
-  the deepest stack usage of the program, minus `AVR8_CANARY_STACK_MARGIN`.
+  `watchpt_id` In: Watchpoint ID, for which you want details (as returned
+      by `debug_watch_canary()`). Pass 0, if you do not know the ID or simply
+      want to get the first canary watchpoint.
+  `p_lo` Out: Receives the address of the first watched byte. `&lo`
+      May be NULL, e.g. if you only want the other value, `hi`.
+  `p_hi` Out: Receives the address of the first byte <u>after</u> the area. `&hi`
+      May be NULL, e.g. if you only want the other value, `lo`.
+      `hi` tells you the stack high-water mark. This is a nice side effect:
+      the deepest stack usage of the program, minus `AVR8_CANARY_STACK_MARGIN`.
 
 Each canary watchpoint uses one of the `AVR8_MAX_WATCHES` slots and needs no
-additional RAM: the area limits are stored in the slot's `old[]` bytes.
+additional RAM (compared to standard watchpoints).
 
 
 ### Heap and stack are allowed to grow
