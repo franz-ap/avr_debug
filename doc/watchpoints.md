@@ -173,16 +173,17 @@ every byte that later no longer contains it.
 
 ```c
 // Add a canary watchpoint:
-uint8_t debug_watch_canary (void* start, void* end);
+uint8_t debug_watch_canary (void* p_start, void* p_end);
 // Remove the first canary watchpoint:
 uint8_t debug_unwatch_canary (void);
 // Retrieve the current limits of the watched area:
 uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi);
 ```
 
-* `debug_watch_canary (NULL, NULL)` fills the free RAM between the end of the
+* `debug_watch_canary (NULL, NULL, x)` fills the free RAM between the end of the
   heap and the stack, and starts watching it. You can also give the area
-  explicitly. `start` is the first byte, `end` the first byte <u>after</u> the area.
+  explicitly. `p_start` points to the first byte in the area,
+  `p_end` points to the first byte <u>after</u> the area to be watched.
   `end` is never above the current stack pointer minus a safety margin.
   Your input would be adjusted otherwise. So, the live stack is not overwritten.
   The function returns the watchpoint ID, or 0 on failure.
@@ -191,7 +192,8 @@ uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi)
 * `debug_canary_status()` returns the current limits of the watched area.
   `watchpt_id` In: Watchpoint ID, for which you want details (as returned
       by `debug_watch_canary()`). Pass 0, if you do not know the ID or simply
-      want to get the first canary watchpoint.
+      want to get the first canary watchpoint. Note, that this ID is mandatory,
+      if you want information about a non-canary special purpose watchpoint.
   `p_lo` Out: Receives the address of the first watched byte. `&lo`
       May be NULL, e.g. if you only want the other value, `hi`.
   `p_hi` Out: Receives the address of the first byte <u>after</u> the area. `&hi`
@@ -274,6 +276,23 @@ backtrace are exact, but the program becomes extremely slow.
   handlers may have used that part of the stack meanwhile.
 * Writes into variables (`.data`, `.bss`) or into heap blocks are not covered:
   only the free RAM is watched. Use normal watchpoints for those.
+
+
+
+## Stack and heap growth watchpoints
+
+It is not always easy to find the stack high water mark and the situation,
+that required it.
+`debug_watch_stack_growth()` can help.
+
+If you want to find all places in your program, that increase the heap size,
+you can of course analyze your source code. That could be a complex task.
+Using `debug_watch_heap_growth()`, it can be a lot easier.
+
+Like the other `debug_watch...()` functions, they return the new
+watchpoint's ID, or 0 on failure.
+
+
 
 ## Stand-alone mode
 
@@ -368,6 +387,10 @@ prints the hit and backtrace over `Serial`.
 
 
 **Output A: watchpoint demonstration**
+
+Some important compiler flags for the following output:
+   `-D__DEBUG__ -DAVR8_STANDALONE_WATCH=1 -DAVR8_LOCAL_WATCH_SUPPORT=2`
+
 ```
 avr8-stub stand-alone watchpoint example
 ========================================
@@ -378,22 +401,23 @@ Local watchpoint for 'mode' with ID 2 added successfully.
 demo 0, uptime: 0 s: setName (Anna)
 demo 1, uptime: 2 s: setName (Bob)
 demo 2, uptime: 3 s: setName (Kimberly)
-Watchpoint #2 hit.  (1 Wp hit since last query)
-  address 0x231, 1 byte(s)
+Standard watchpoint #2 hit.  (1 Wp hit since last query)
+  address 0x259, 1 byte(s)
   value   0x3 -> 0x0
-  pc 0x1E1E  sp 0x88C
-  backtrace: 0xA2A 0xAA4 0x4ADA 0x4066 0x6674 0x6674 0x41C0 0xD74
+  PC 0x1F10  SP 0x88C
+  backtrace: 0xA6E 0xAE8 0x4ADA 0x4066 0x6674 0x41C0 0xE64 0x4454
 demo 3, uptime: 7 s: setName (Max)
 demo 4, uptime: 8 s: setName (Anna)
 demo 5, uptime: 10 s: setName (Bob)
 ...
-demo 26, uptime: 56 s: setName (Kimberly)
-Watchpoint #1 hit.  (2 Wp hit since last query)
+demo 25, uptime: 53 s: setName (Bob)
+demo 26, uptime: 54 s: setName (Kimberly)
+Standard watchpoint #1 hit.  (2 Wp hit since last query)
   address 0x100, 4 byte(s)
-  value   0x38 0x2 0x0 0x0 -> 0x39 0x2 0x0 0x0
-  pc 0xD96  sp 0x8D7
-  backtrace: 0x8C4 0x177A 0x32E
-demo 27, uptime: 59 s: setName (Max)
+  value   0x37 0x2 0x0 0x0 -> 0x38 0x2 0x0 0x0
+  PC 0xE8A  SP 0x8D7
+  backtrace: 0x186E 0x372
+demo 27, uptime: 57 s: setName (Max)
 ...
 ```
 
@@ -410,7 +434,7 @@ Note: The output happens 'long' after the event. Right when it happens, we store
 Using *avr-addr2line,* we can find out, where those addresses belong to.
 The PC after demo line 2:
 ```
-avr-addr2line -f -C -e standalone_debugdemo_af 0x1E1E
+$ avr-addr2line -f -C -e standalone_debugdemo_af 0x1F10
 strcpy
 ??:?
 ```
@@ -419,25 +443,32 @@ We see: `strcpy()` modified the byte in question. "??:?" means: We do not know t
 Who called `strcpy()`? Let's decode the backtrace.
 Here is the whole story:
 ```
-avr-addr2line -p -f -C -e standalone_debugdemo_af 0x1E1E 0xA2A 0xAA4 0x4ADA 0x4066 0x6674 0x6674 0x41C0 0xD74
+$ avr-addr2line -p -f -C -e standalone_debugdemo_af 0x1F10 0xA6E 0xAE8 0x4ADA 0x4066 0x6674 0x41C0 0xE64 0x4454
 strcpy at ??:?
-setName(char const*) at avr_debug/examples/standalone_watch/standalone_watch.ino:82
-nextUser(unsigned char) at avr_debug/examples/standalone_watch/standalone_watch.ino:92
+setName(char const*) at avr_debug/examples/standalone_watch/standalone_watch.ino:97
+nextUser(unsigned char) at avr_debug/examples/standalone_watch/standalone_watch.ino:107
 ?? ??:0
 ?? ??:0
 ?? ??:0
 ?? ??:0
+loop at avr_debug/examples/standalone_watch/standalone_watch.ino:287
 ?? ??:0
-loop at avr_debug/examples/standalone_watch/standalone_watch.ino:195
 ```
-We see, that the above mentioned heuristic returned a bit too much information. But that is easy to skip and we have all details, that we need to fix the problem.
+We see, that the above mentioned heuristic returned a bit too much information.
+But that is easy to skip and we have all details, that we need to fix the problem.
 
 
 
 **Output B: Canary watchpoint demonstration with AVR8_CANARY_CHUNK > 0**
 
-With Canary watchpoints enabled, the program also demonstrates this additional feature:
+With canary watchpoints enabled, the program also demonstrates this additional feature:
 `wildWrite()` writes through a wild pointer into the free RAM every tenth loop.
+
+Some important compiler flags for the following output:
+   `-D__DEBUG__ -DAVR8_STANDALONE_WATCH=1`
+   `-DAVR8_LOCAL_WATCH_SUPPORT=3` ... 3 instead of 2: we want canary watchpoints.
+   `-DAVR8_MAX_WATCHES=5` ... Here we use 3 watchpoints. The default value (2) would not be enough.
+   `-DAVR8_CANARY_CHUNK=8` ... Increases the probability of the negative effect to be demonstrated below.
 
 ```
 avr8-stub stand-alone watchpoint example
@@ -446,45 +477,53 @@ Running in stand-alone debug mode.
 setName (Init)
 Local watchpoint for 'demo_vari' with ID 1 added successfully.
 Local watchpoint for 'mode' with ID 2 added successfully.
-Canary watchpoint(area) with ID 131, range: 0x0475 .. 0x08a4, added successfully.
+Canary watchpoint(area) with ID 163, range: 0x0483 .. 0x089b, added successfully.
 demo 0, uptime: 1 s: setName (Anna)
 demo 1, uptime: 4 s: setName (Bob)
-demo 2, uptime: 7 s: setName (Kimberly)
+demo 2, uptime: 6 s: setName (Kimberly)
 ...
-demo 7, uptime: 28 s: setName (Max)
+demo 7, uptime: 27 s: setName (Max)
 demo 8, uptime: 30 s: setName (Anna)
-Watchpoint #131 hit.  (1 Wp hit since last query)
-  canary watchpoint: stray write into the free RAM
+demo 9, uptime: 32 s: setName (Bob)
+Canary auto watchpoint #163 hit.  (1 Wp hit since last query)
+  Canary watchpoint hit: stray write into the free RAM
   Note: AVR8_CANARY_CHUNK is > 0. So, PC and backtrace below were recorded
         several cycles AFTER that write.
-        Address and values are correct, but the PC is surely not accurate!
+        Address and values are correct, but the PC is probably not accurate!
         You may now want to set an exact watchpoint to that address to find
         the exact PC and backtrace.
-        Alternatively, you could set AVR8_CANARY_CHUNK=0. That would make
-        your program run VERY slow.
-  address 0x68D, 1 byte(s)
+        Alternatively, you could set AVR8_CANARY_CHUNK=0.
+        That would make your program run VERY slow.
+  address 0x68F, 1 byte(s)
   value   0xA5 -> 0x9
-  pc 0x21DE  sp 0x8D5
-  backtrace: 0x10DE 0x3A1A 0x508
-demo 9, uptime: 38 s: setName (Bob)
+  PC 0x157E  SP 0x8D4  (changed by an interrupt handler)
+  backtrace: 0x11F0 0xA04 0x1BB6 0x550
+demo 10, uptime: 40 s: setName (Kimberly)
 ...
 ```
 Again, *avr-addr2line* shows us the details behind the addresses:
 ```
-avr-addr2line -p -C -f -e /tmp/latest_upl 0x21DE 0x10DE 0x3A1A 0x508
-debug_watch_get_hit at avr_debug/avr8-stub/avr8-stub.c:3159
-loop at avr_debug/examples/standalone_watch/standalone_watch.ino:259
-?? ??:0
+$ avr-addr2line -p -C -f -e standalone_debugdemo_af 0x157E 0x11F0 0xA04 0x1BB6 0x550
+digitalRead at hardware/arduino/avr/cores/arduino/wiring_digital.c:166
+loop at avr_debug/examples/standalone_watch/standalone_watch.ino:319
+vfprintf at ??:?
+main at hardware/arduino/avr/cores/arduino/main.cpp:47
 __do_global_ctors at ??:?
 ```
-Like the note in the above output said: *"Address and values are correct, but the PC is surely not accurate."*
-If the PC and backtrace addresses are close enough to let you find the problem: Good. Otherwise you may want to follow the suggestion in the output ...
+Like the note in the above output said: *"Address and values are correct, but the PC is probably not accurate."*
+
+If the PC and backtrace addresses are close enough to let you find the problem: Good.
+Otherwise you may want to follow the suggestion in the output and set `AVR8_CANARY_CHUNK = 0` ...
+
+With `AVR8_CANARY_CHUNK=8` the detection was (intentionally, for this demo) delayed so much, that PC and backtrace in the output were too far away from the location of the problem. With the default value (64), sometimes the exact location of the problem was reported.
 
 
 
 **Output C: Canary watchpoint demonstration with AVR8_CANARY_CHUNK = 0**
 
 Here we see the output of the alternative solution.
+
+The compiler flags were like in B, except this one:
 Setting `AVR8_CANARY_CHUNK = 0` makes the program check the whole free RAM area between the end of the heap and the beginning of the stack after <u>every</u> instruction, finding the exact location of the problem.
 
 ```
@@ -494,28 +533,83 @@ Running in stand-alone debug mode.
 setName (Init)
 Local watchpoint for 'demo_vari' with ID 1 added successfully.
 Local watchpoint for 'mode' with ID 2 added successfully.
-Canary watchpoint(area) with ID 131, range: 0x0475 .. 0x08a4, added successfully.
+Canary watchpoint(area) with ID 163, range: 0x0483 .. 0x089b, added successfully.
 demo 0, uptime: 8 s: setName (Anna)
 demo 1, uptime: 36 s: setName (Bob)
 demo 2, uptime: 65 s: setName (Kimberly)
 ...
-demo 7, uptime: 279 s: setName (Max)
-demo 8, uptime: 307 s: setName (Anna)
-Watchpoint #131 hit.  (1 Wp hit since last query)
-  canary watchpoint: stray write into the free RAM
-  address 0x68D, 1 byte(s)
+demo 7, uptime: 277 s: setName (Max)
+demo 8, uptime: 306 s: setName (Anna)
+Canary auto watchpoint #163 hit.  (1 Wp hit since last query)
+  Canary watchpoint hit: stray write into the free RAM
+  address 0x68F, 1 byte(s)
   value   0xA5 -> 0x9
-  pc 0xB4C  sp 0x8D5
-  backtrace: 0xEEE 0x18F8 0x382
-demo 9, uptime: 363 s: setName (Bob)
+  PC 0xB94  SP 0x8D5
+  backtrace: 0xFF6 0x1A00 0x3CA
+demo 9, uptime: 362 s: setName (Bob)
 ...
 ```
 This time, *avr-addr2line* shows us exactly, where the problem was:
 ```
-avr-addr2line -p -C -f -e /tmp/latest_upl 0xB4C  0xEEE 0x18F8 0x382
-wildWrite(unsigned char) at avr_debug/examples/standalone_watch/standalone_watch.ino:116
-loop at avr_debug/examples/standalone_watch/standalone_watch.ino:253
-main at /home/apple_surf/arduino-1.8.10/hardware/arduino/avr/cores/arduino/main.cpp:47
+$ avr-addr2line -p -C -f -e standalone_debugdemo_af 0xB94 0xFF6 0x1A00 0x3CA
+wildWrite(unsigned char) at avr_debug/examples/standalone_watch/standalone_watch.ino:119
+loop at avr_debug/examples/standalone_watch/standalone_watch.ino:287
+main at hardware/arduino/avr/cores/arduino/main.cpp:47
 __do_global_ctors at ??:?
+
 ```
 Looking at the uptime values, we see, that there was a 'price' for getting this result.
+
+
+
+**Output D: Stack and heap growth detection**
+
+The compiler flags were like in B, plus `-DAVR8_HEAP_STACK_DEMO=1`.
+```
+avr8-stub stand-alone watchpoint example
+========================================
+Running in stand-alone debug mode.
+setName (Init)
+Local watchpoint for 'demo_vari' with ID 1 added successfully.
+Local watchpoint for 'mode' with ID 2 added successfully.
+Canary watchpoint(area) with ID 163, range: 0x05a3 .. 0x0869, added successfully.
+Heap growth watchpoint with ID 132 added successfully.
+Stack growth watchpoint with ID 149 added successfully.
+demo 0, uptime: 3 s: setName (Anna)
+Stack growth watchpoint #149 hit.  (26 Wp hit since last query)
+  2 byte(s)
+  value   0x38 0x8 -> 0x37 0x8
+  PC 0x2A2E  SP 0x84A
+  backtrace: 0x5AE 0x6C10 0x6C10 0x12A6 0x222A 0x100C 0x6C10 0x1204
+demo 1, uptime: 11 s: setName (Bob)
+demo 2, uptime: 14 s: setName (Kimberly)
+...
+demo 5, uptime: 28 s: setName (Bob)
+malloc (50) ... ok
+Heap growth watchpoint #132 hit.  (1 Wp hit since last query)
+  2 byte(s)
+  value   0xA3 0x5 -> 0xD7 0x5
+  PC 0x26E4  SP 0x8D1
+  backtrace: 0x12F0 0x1000 0x1000 0x1000 0x1CAA 0x550
+demo 6, uptime: 36 s: setName (Kimberly)
+...
+```
+This shows, that after demo line 0, the lowest ever used stack position changed:
+*0x38 0x8 -> 0x37 0x8*, i.e. from 0x838 to 0x837.
+
+The `malloc(50)` after demo line 5 increased the heap size:
+*0xA3 0x5 -> 0xD7 0x5*, i.e. the heap end was moved from 0x5A3 to 0x5D7 = 52 bytes.
+
+```
+$ avr-addr2line -p -C -f -e standalone_debugdemo_af 0x26E4 0x12F0 0x1000 0x1000 0x1000 0x1CAA 0x550
+malloc at ??:?
+loop at avr_debug/examples/standalone_watch/standalone_watch.ino:293
+setup at avr_debug/examples/standalone_watch/standalone_watch.ino:197
+setup at avr_debug/examples/standalone_watch/standalone_watch.ino:197
+setup at avr_debug/examples/standalone_watch/standalone_watch.ino:197
+main at hardware/arduino/avr/cores/arduino/main.cpp:47
+__do_global_ctors at ??:?
+```
+Please be aware, that the above mentioned heuristic has its limits:
+The 3 lines about `setup` are false positives. Ignore/skip them.
+The rest of *avr-addr2line*'s output is correct.

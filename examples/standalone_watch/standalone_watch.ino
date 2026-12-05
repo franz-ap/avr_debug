@@ -7,7 +7,7 @@
 // A watchpoint on settings.mode catches the write; the sketch prints the old
 // and new value, the PC and the backtrace over Serial.
 //
-// Optional second demo, if AVR8_LOCAL_WATCH_SUPPORT >= 3:
+// Optional further demos, if AVR8_LOCAL_WATCH_SUPPORT >= 3:
 // A canary watchpoint fills the free RAM between heap and stack and watches
 // it. wildWrite() writes through a "wild" pointer into this area every
 // 10th call. The hit shows the address of the damaged byte.
@@ -21,8 +21,10 @@
 //    and for the canary demo in addition
 //        #define AVR8_LOCAL_WATCH_SUPPORT (3)   // Enable also canary watches
 //        #define AVR8_STANDALONE_WATCH    (1)   // Stand-alone, like before
-//        #define AVR8_MAX_WATCHES         (3)   // demo_vari, mode, canary
-//    Defining it in this sketch would NOT be enough, because the library's
+//        #define AVR8_MAX_WATCHES         (5)   // demo_vari, mode, canary, ...
+//    and for stack and heap growth watchpoint demo in addition
+//        #define AVR8_HEAP_STACK_DEMO     (1)
+//    Defining them in this sketch would NOT be enough, because the library's
 //    avr8-stub.c is compiled separately and never sees the sketch's defines.
 //    Keep the defaults AVR8_BREAKPOINT_MODE 1 and AVR8_LOAD_SUPPORT 0.
 // 3. Do not use pin D2 (Uno/Nano, AVR8_SWINT_SOURCE 0): the stub uses its
@@ -123,52 +125,60 @@ __attribute__((noinline)) void wildWrite (uint8_t count)
 #if AVR8_STANDALONE_WATCH
 void printHit (uint8_t count, const debug_watch_hit_t& hit)
 {
-  Serial.print (F("Watchpoint #")); Serial.print (hit.watchpt_id);
+  debug_watchpt_type_t wp_type = AVR8_GET_WATCHPT_TYPE (hit);
+  switch (wp_type)
+  {
+    case dbg_wpty_standard:     Serial.print (F("Standard"));     break;
+    case dbg_wpty_heap_growth:  Serial.print (F("Heap growth"));  break;
+    case dbg_wpty_stack_growth: Serial.print (F("Stack growth")); break;
+    case dbg_wpty_canary_auto:  Serial.print (F("Canary auto"));  break;
+    case dbg_wpty_canary_fixed: Serial.print (F("Canary fixed")); break;
+    default:                    Serial.print (F("???"));          break;
+  }
+  Serial.print (F(" watchpoint #")); Serial.print (hit.watchpt_id);
   Serial.print (F(" hit.  ("));     Serial.print (count);
   Serial.println (F(" Wp hit since last query)"));
 
   #if AVR8_CANARY_WATCH_IS_AVAIL
-  if (AVR8_IS_CANARY_WATCHPOINT(hit))
+  if (wp_type == dbg_wpty_canary_auto  ||  wp_type == dbg_wpty_canary_fixed)
   {
-    Serial.println (F("  canary watchpoint: stray write into the free RAM"));
+    Serial.println (F("  Canary watchpoint hit: stray write into the free RAM"));
     #if AVR8_CANARY_CHUNK > 0
     Serial.println (F("  Note: AVR8_CANARY_CHUNK is > 0. So, PC and backtrace below were recorded several cycles AFTER that write."));
-    Serial.println (F("        Address and values are correct, but the PC is surely not accurate!"));
+    Serial.println (F("        Address and values are correct, but the PC is probably not accurate!"));
     Serial.println (F("        You may now want to set an exact watchpoint to that address to find the exact PC and backtrace."));
     Serial.println (F("        Alternatively, you could set AVR8_CANARY_CHUNK=0. That would make your program run VERY slow."));
     #endif
   }
   #endif
-  Serial.print (F("  address 0x"));
-  Serial.print (hit.watch_addr, HEX);
-  Serial.print (F(", "));
-  Serial.print (hit.len);
-  Serial.println (F(" byte(s)"));
+  if (AVR8_WATCHPT_HIT_W_ADDR (wp_type))
+  {
+    Serial.print (F("  address 0x")); Serial.print (hit.watch_addr, HEX); Serial.print (F(", "));
+  }
+  else
+    Serial.print (F("  "));
+  Serial.print (hit.len); Serial.println (F(" byte(s)"));
 
+  // Old --> new value:
   Serial.print (F("  value  "));
   for (uint8_t i = 0; i < hit.len; i++) {
-    Serial.print (F(" 0x"));
-    Serial.print (hit.old_value[i], HEX);
+    Serial.print (F(" 0x")); Serial.print (hit.old_value[i], HEX);
   }
   Serial.print (F(" ->"));
   for (uint8_t i = 0; i < hit.len; i++) {
-    Serial.print (F(" 0x"));
-    Serial.print (hit.new_value[i], HEX);
+    Serial.print (F(" 0x")); Serial.print (hit.new_value[i], HEX);
   }
   Serial.println ();
-
-  Serial.print (F("  pc 0x"));
-  Serial.print (hit.pc, HEX);
-  Serial.print (F("  sp 0x"));
-  Serial.print (hit.sp, HEX);
+  // PC, SP
+  Serial.print (F("  PC 0x"));  Serial.print (hit.pc, HEX);
+  Serial.print (F("  SP 0x"));  Serial.print (hit.sp, HEX);
   if (hit.in_isr)
     Serial.print (F("  (changed by an interrupt handler)"));
   Serial.println ();
 
   Serial.print (F("  backtrace:"));
   for (uint8_t i = 0; i < hit.depth; i++) {
-    Serial.print (F(" 0x"));
-    Serial.print (hit.backtrace[i], HEX);
+    Serial.print (F(" 0x")); Serial.print (hit.backtrace[i], HEX);
   }
   Serial.println ();
 } // printHit
@@ -225,8 +235,8 @@ void setup (void)
 # if AVR8_CANARY_WATCH_IS_AVAIL
   // Fill the free RAM between heap end and stack with canary values and watch it.
   uint16_t lo, hi;
-  uint8_t  watchpt_id_canary = 0;       // watchpoint ID of the canary watchpoint
-  watchpt_id_canary = debug_watch_canary (NULL, NULL);
+  uint8_t  watchpt_id_canary = 0;       // Watchpoint ID of the canary watchpoint
+  watchpt_id_canary = debug_watch_canary (NULL, NULL, 1);
   if (watchpt_id_canary && debug_canary_status (0, &lo, &hi))
   {
     wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // Somewhere in the middle
@@ -238,7 +248,30 @@ void setup (void)
   }
   else
     INFO_MSG ("debug_watch_canary() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
-# endif
+# if AVR8_HEAP_STACK_DEMO
+  // Report heap growth:
+  uint8_t  watchpt_id_heap = 0;       // Watchpoint ID of the heap growth watchpoint.
+  if (watchpt_id_heap = debug_watch_heap_growth ())
+  {
+    char buf[100];
+    snprintf (buf, sizeof(buf), "Heap growth watchpoint with ID %d added successfully.\n", watchpt_id_heap);
+    INFO_MSG (buf);
+  }
+  else
+    INFO_MSG ("debug_watch_heap_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
+
+  // Report stack growth:
+  uint8_t  watchpt_id_stack = 0;       // Watchpoint ID of the stack growth watchpoint.
+  if (watchpt_id_stack = debug_watch_stack_growth ())
+  {
+    char buf[100];
+    snprintf (buf, sizeof(buf), "Stack growth watchpoint with ID %d added successfully.\n", watchpt_id_stack);
+    INFO_MSG (buf);
+  }
+  else
+    INFO_MSG ("debug_watch_stack_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
+# endif  // AVR8_HEAP_STACK_DEMO
+# endif  // AVR8_CANARY_WATCH_IS_AVAIL
 } // setup
 
 
@@ -253,6 +286,16 @@ void loop (void)
 # endif
   if (user > 25  &&  (user & 0x0001))   // After the 25th, every other loop updates demo_vari.
     demo_vari++;
+# if AVR8_HEAP_STACK_DEMO
+  if (user % 7 == 6)                    // Every 7th call allocates 50 additional bytes of RAM.
+  {
+    INFO_MSG ("malloc (50) ... ");
+    if (malloc (50))
+      INFO_MSG ("ok\n");
+    else
+      INFO_MSG ("failed\n");
+  }
+# endif
 
 # if AVR8_STANDALONE_WATCH
   debug_watch_hit_t hit;
@@ -263,6 +306,7 @@ void loop (void)
     (void)debug_watch_get_hit (NULL);  // ... so, discard that (expected) hit.
   }
 # endif
+
 
 /*# ifdef AVR8_STUB_DEBUG   // Extra output for advanced users who need to debug the debugger (gdb stub) itself.
   extern uint8_t  G_Debug_INTxCount;  // How many times external INTx ISR was called
