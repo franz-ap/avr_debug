@@ -471,15 +471,15 @@ void debug_message(const char* msg);
  */
 typedef enum enu_debug_watch
 {
-	dbg_wpty_standard     =          1, // Standard watchpoint:           debug_watch()
+	dbg_wpty_standard     =          1, // Standard watchpoint:             debug_watch()
 	//                        +----------- Flag: Non-standard watchpoint: GDB_IS_CANARY_SPC
 	//                        |++--------- Flags==01: Is a canary watchpoint, not an other
 	//                        |||                     special purpose wp. GDB_IS_CANARY_WP
 	//                        Vvv
-	dbg_wpty_heap_growth  = 0b10000000, // Triggers on heap growth:       debug_watch_heap_growth()
-	dbg_wpty_stack_growth = 0b10010000, // Triggers on stack growth:      debug_watch_stack_growth()
-	dbg_wpty_canary_auto  = 0b10100000, // Canary wp., follows Heap+SP:   debug_watch_canary(,,1)
-	dbg_wpty_canary_fixed = 0b10110000  // Canary wp., start+end fixed:   debug_watch_canary(,,0)
+	dbg_wpty_heap_growth  = 0b10000000, // 128 Triggers on heap growth:     debug_watch_heap_growth()
+	dbg_wpty_stack_growth = 0b10010000, // 144 Triggers on stack growth:    debug_watch_stack_growth()
+	dbg_wpty_canary_auto  = 0b10100000, // 160 Canary wp., follows Heap+SP: debug_watch_canary(,,1)
+	dbg_wpty_canary_fixed = 0b10110000  // 176 Canary wp., start+end fixed: debug_watch_canary(,,0)
 	   // for future ideas: 0b11000000 .. 0b11110000
 }  debug_watchpt_type_t;
 
