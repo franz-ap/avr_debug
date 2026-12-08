@@ -507,7 +507,7 @@ typedef enum enu_debug_watch
  *   the hit is recorded and can be read with debug_watch_get_hit() later.
  *
  * @param addr  RAM address of the memory to watch, typically &variable.
- * @param len   Number of bytes to watch starting at addr, typically
+ * @param len   Number of bytes to watch, starting at addr, typically
  *              sizeof(variable); 1 to AVR8_WATCH_MAXLEN.
  * @return      Watchpoint ID > 0 if the watchpoint was set (or an existing watchpoint
  *                on the same address was updated);

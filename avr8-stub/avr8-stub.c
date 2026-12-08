@@ -2972,7 +2972,7 @@ void debug_message(const char* msg)
  * Same effect as the GDB command "watch <variable>". See avr8-stub.h.
  *
  * @param addr  RAM address of the memory to watch, typically &variable.
- * @param len   Number of bytes to watch starting at addr, typically
+ * @param len   Number of bytes to watch, starting at addr, typically
  *              sizeof(variable); 1 to AVR8_WATCH_MAXLEN.
  * @return      Watchpoint ID > 0 if the watchpoint was set (or an existing watchpoint
  *                on the same address was updated);
