@@ -458,6 +458,17 @@ void breakpoint(void);
  */
 void debug_message(const char* msg);
 
+/**
+ * Send text message to gdb console.
+ * @param msg       The message text to be sent to GDB.
+ * @param append_nl 1: The function appends "\n" to the msg.
+ *                  0: It sends only the text.
+ *                  Any other value will be taken as '1'.
+ * Note that GDB will queue the messages until "\n" (0x0a) is received; then
+ * it displays the messages in console.
+ */
+void debug_message2(const char* msg, const uint8_t append_nl);
+
 
 #if (AVR8_LOCAL_WATCH_SUPPORT >= 2)
 

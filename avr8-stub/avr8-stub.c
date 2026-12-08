@@ -2936,6 +2936,21 @@ void breakpoint(void)
  */
 void debug_message(const char* msg)
 {
+	debug_message2 (msg, 1);
+}  // debug_message
+
+
+/**
+ * Send text message to gdb console.
+ * @param msg       The message text to be sent to GDB.
+ * @param append_nl 1: The function appends "\n" to the msg.
+ *                  0: It sends only the text.
+ *                  Any other value will be taken as '1'.
+ * Note that GDB will queue the messages until "\n" (0x0a) is received; then
+ * it displays the messages in console.
+ */
+void debug_message2(const char* msg, const uint8_t append_nl)
+{
 	uint8_t cSREG;
 	char c;
 	uint8_t i = 0;
@@ -2951,9 +2966,11 @@ void debug_message(const char* msg)
 		gdb_ctx->buff[i++] = nib2hex((c >> 0) & 0xf);
 	}
 
-	/* Add "\n" */
-	gdb_ctx->buff[i++] = '0';
-	gdb_ctx->buff[i++] = 'a';
+	if (append_nl)
+	{  /* Add "\n" */
+		gdb_ctx->buff[i++] = '0';
+		gdb_ctx->buff[i++] = 'a';
+	}
 
 	gdb_send_buff(gdb_ctx->buff , i);
 
@@ -2961,7 +2978,7 @@ void debug_message(const char* msg)
 	/* Example packet we send:
 	 $O48656c6c6f2c20776f726c64210a#55 = Hello, world!\n
 	 */
-}  // debug_message
+}  // debug_message2
 #endif	/* AVR8_STANDALONE_WATCH */
 
 
