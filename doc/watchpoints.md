@@ -112,6 +112,8 @@ But simavr has its own gdb mode anyway. So, you do not need avr_debug there.
 | `AVR8_WATCH_MAXLEN` | 4 | Maximum size of one watched variable / memory area in bytes. |
 | `AVR8_STANDALONE_WATCH` | 0 | `1:` Enables the stand-alone mode (see below). |
 | `AVR8_BACKTRACE_DEPTH` | 8 | Stand-alone mode: maximum number of backtrace entries to be recorded. |
+| `AVR8_ISR_WINDOW` | 0 | `1:` GDB mode with RAM breakpoints: let the program's interrupt handlers run while breakpoints/watchpoints are set, see [Interrupts of the program](#interrupts-of-the-program-avr8_isr_window). Always on in stand-alone mode. |
+| `AVR8_ISR_WINDOW_STACK` | 64 | `AVR8_ISR_WINDOW 1`: extra bytes of the stub's internal stack for these interrupt handlers. |
 | `AVR8_CANARY_VALUE` | 0xA5 | Value the canary area is filled with. |
 | `AVR8_CANARY_CHUNK` | 64 | Bytes of the canary area checked per instruction. `0` = whole area every time (finds exact PC, but very slow). |
 | `AVR8_CANARY_STACK_MARGIN` | 16 | Bytes below the lowest stack pointer seen which are not checked. |
@@ -122,6 +124,39 @@ All options use `#ifndef`, so they can also be set as compiler flags
 **Arduino IDE:** the library's `avr8-stub.c` is compiled separately from the
 sketch. A `#define` in the sketch does **not** change the library. Edit
 `avr8-stub.h` in the library folder, or add the flag to the compiler options.
+
+## Interrupts of the program (AVR8_ISR_WINDOW)
+
+With RAM breakpoints, the stub's INTx interrupt runs after every instruction
+while a breakpoint or watchpoint is set. INTx has the highest priority, so
+normally no other interrupt handler of the program gets a chance: `millis()`
+and `delay()` stop, `Serial` hangs, and `next` over a function that calls
+`delay()` never returns.
+
+With `AVR8_ISR_WINDOW 1` the stub opens a short window after each check in
+which the program continues (no breakpoint hit): it masks INTx, enables
+interrupts for one instruction, so that one pending interrupt handler of the
+program runs, and then unmasks INTx again. Stand-alone mode always works this
+way.
+
+* The interrupt handlers run nested on the stub's internal stack. It is
+  enlarged by `AVR8_ISR_WINDOW_STACK` bytes (default 64). Increase it if your
+  interrupt handlers use a lot of stack.
+* The stub's own UART interrupt is masked during the window. A character from
+  GDB (e.g. Ctrl-C) stays pending and is handled at the next instruction.
+* No window while the program is stopped or single-stepped (`stepi`, `step`
+  inside a line). `next` over a function call runs the function with a
+  temporary breakpoint, so `delay()` etc. work there.
+* Breakpoints inside the program's interrupt handlers do not trigger.
+  Watchpoints do: a change made by an interrupt handler is detected right
+  after it, but GDB shows the PC of the interrupted main program.
+* Do not call `breakpoint()` or `debug_message()` from interrupt handlers.
+* `millis()` runs in real time while the program runs much slower than normal,
+  so timeouts expire "earlier" in terms of executed code.
+* Only one pending interrupt handler runs per instruction. This is enough
+  for timers and UARTs.
+* Only relevant for RAM breakpoints (`AVR8_BREAKPOINT_MODE 1`). With flash
+  breakpoints the program runs at full speed and its interrupts work anyway.
 
 ## GDB watchpoints
 

@@ -359,6 +359,13 @@ typedef uint8_t bool_t;
 	#endif
 #endif
 
+/* Check the configuration of the interrupt window */
+#if AVR8_ISR_WINDOW
+	#if (AVR8_ISR_WINDOW_STACK < 0) || (AVR8_ISR_WINDOW_STACK > 1024)
+		#error AVR8_ISR_WINDOW_STACK must be between 0 and 1024.
+	#endif
+#endif
+
 /* Check the configuration of the canary watchpoint */
 #if AVR8_CANARY_WATCH_IS_AVAIL
 	#if ! (AVR8_LOCAL_WATCH_SUPPORT >= 2)
@@ -955,9 +962,18 @@ static char* gdb_str_packetsz = "PacketSize=" STR_VAL(AVR8_MAX_BUFF_HEX);
  * smaller if load-via-debugger is not enabled.
  * For Flash mode using optiboot make the stack larger, see Flash page buffer below,
  */
+/* Additional stack for the interrupt handlers of the program which run nested
+   on our internal stack in the interrupt window (RAM breakpoints, GDB mode).
+   (Stand-alone mode has its own, larger stack size, see below.) */
+#if AVR8_ISR_WINDOW && (AVR8_BREAKPOINT_MODE == 1) && ! AVR8_STANDALONE_WATCH
+	#define GDB_ISR_WINDOW_STACK	(AVR8_ISR_WINDOW_STACK)
+#else
+	#define GDB_ISR_WINDOW_STACK	(0)
+#endif
+
 #ifndef GDB_STACKSIZE
 #if (AVR8_LOAD_SUPPORT == 1)
-	#define GDB_STACKSIZE 	(144)
+	#define GDB_STACKSIZE 	(144 + GDB_ISR_WINDOW_STACK)
 #else
 	#if AVR8_STANDALONE_WATCH
 		/* Stand-alone watchpoints: ISR -> gdb_check_watches -> gdb_record_watch_hit
@@ -967,8 +983,8 @@ static char* gdb_str_packetsz = "PacketSize=" STR_VAL(AVR8_MAX_BUFF_HEX);
 		   Increase this if the program has ISRs with large stack usage. */
 		#define GDB_STACKSIZE 	(160)
 	#elif (AVR8_BREAKPOINT_MODE == 1)
-		#define GDB_STACKSIZE 	(80)
-		/* Internal stack size for RAM only BP */
+		#define GDB_STACKSIZE 	(80 + GDB_ISR_WINDOW_STACK)
+		/* Internal stack size for RAM only BP (+ interrupt window, if enabled) */
 	#elif (AVR8_BREAKPOINT_MODE == 0)
 		#define GDB_STACKSIZE 	(104)
 	#else
@@ -2819,6 +2835,36 @@ ISR(AVR8_SWINT_VECT, ISR_BLOCK ISR_NAKED )
 		if ( GDB_WATCH_ACTIVE() && gdb_check_watches() )
 			goto trap;
 #endif
+
+#if AVR8_ISR_WINDOW
+		/* The program continues. Let its other interrupts run.
+		 * Our level-triggered INTx is pending again right after each instruction
+		 * and has the highest priority, so without this window no other ISR
+		 * (Serial, millis(), ...) would ever be executed while a breakpoint or
+		 * watchpoint is set. We mask INTx, enable interrupts for one instruction -
+		 * a pending ISR of the program is executed (nested, on our internal
+		 * stack) - and then unmask INTx again.
+		 * Our own UART RX interrupt must NOT run nested here: its handler saves
+		 * the registers into regs[] and would overwrite the saved registers of
+		 * the program. A received character stays pending and is handled by
+		 * the UART_RXINT_PENDING() check above at the next instruction. */
+		{
+			uint8_t ucsrb = UCSRB;
+			UCSRB = ucsrb & ~_BV(RXCIE);
+			EIMSK &= ~_BV(AVR8_SWINT_INTMASK);
+			asm volatile ("sei\n nop\n cli\n" ::: "memory");
+			UCSRB = ucsrb;
+		}
+		/* The ISR might have removed the last breakpoint/watchpoint (debug_unwatch()) */
+		if ( gdb_ctx->breakpoint_enabled || GDB_WATCH_ACTIVE() )
+			EIMSK |= _BV(AVR8_SWINT_INTMASK);
+#if AVR8_LOC_WATCH_IS_AVAIL
+		/* A change detected now was made by the ISR which just ran. GDB shows
+		   the PC of the interrupted main program. */
+		if ( GDB_WATCH_ACTIVE() && gdb_check_watches() )
+			goto trap;
+#endif
+#endif	/* AVR8_ISR_WINDOW */
 	}
 #endif 	/* AVR8_BREAKPOINT_MODE */
 

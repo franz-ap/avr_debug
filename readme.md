@@ -17,6 +17,7 @@ This is debugger for Arduino based on GNU Debugger (GDB). The debugger is implem
   + New stand-alone mode (AVR8\_STANDALONE\_WATCH = 1) without GDB and without using the UART: watchpoint hits are recorded with a backtrace and can be queried with `debug_watch_get_hit()`.
   + New options AVR8\_MAX\_WATCHES, AVR8\_WATCH\_MAXLEN, AVR8\_LOCAL\_WATCH\_SUPPORT, AVR8\_STANDALONE\_WATCH and AVR8\_BACKTRACE\_DEPTH in avr8-stub.h.
   + New canary watchpoint (AVR8\_LOCAL\_WATCH\_SUPPORT >= 3): `debug_watch_canary()` fills the free RAM between heap and stack and reports stray writes into it, without additional RAM.
+  + New option AVR8\_ISR\_WINDOW = 1: with RAM breakpoints, the program's interrupt handlers (millis, delay, Serial) keep running while breakpoints or watchpoints are set.
   + See [doc/watchpoints.md](doc/watchpoints.md) and the [example](examples/standalone_watch/standalone_watch.ino) in examples/standalone_watch.
 
 **March 2022**

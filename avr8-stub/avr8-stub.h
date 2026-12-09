@@ -336,6 +336,37 @@ extern "C" {
 #endif
 
 /**
+ * Interrupt window in GDB mode with RAM breakpoints (AVR8_BREAKPOINT_MODE 1).
+ * While a RAM breakpoint or watchpoint is set, the stub's INTx interrupt runs
+ * after every instruction and - having the highest priority - normally keeps
+ * all other interrupt handlers of the program from running: millis(),
+ * delay(), Serial etc. stop working.
+ * 1 - After each check (if the program is not stopped), the stub lets one
+ *     pending interrupt handler of the program run. It runs nested on the
+ *     stub's internal stack, which is enlarged by AVR8_ISR_WINDOW_STACK bytes.
+ *     Breakpoints inside these interrupt handlers do not trigger; changes of
+ *     watched variables made by them are detected, but GDB shows the PC of
+ *     the interrupted main program.
+ *     Do not call breakpoint() or debug_message() from interrupt handlers.
+ * 0 - Original behaviour: no other interrupts while breakpoints are set.
+ * In stand-alone mode (AVR8_STANDALONE_WATCH 1) the window is always used.
+ * Not used with flash breakpoints: there the program runs at full speed and
+ * its interrupts work anyway.
+ */
+#ifndef AVR8_ISR_WINDOW
+	#define AVR8_ISR_WINDOW  (0)
+#endif
+
+/**
+ * AVR8_ISR_WINDOW 1 only: additional bytes of the stub's internal stack for the
+ * interrupt handlers of the program which run nested on it. Increase this if
+ * your interrupt handlers use a lot of stack (many local variables, calls).
+ */
+#ifndef AVR8_ISR_WINDOW_STACK
+	#define AVR8_ISR_WINDOW_STACK  (64)
+#endif
+
+/**
  * Stand-alone mode only: maximum number of return addresses recorded in the
  * backtrace when a watchpoint triggers.
  * Each entry needs 2 bytes of RAM (4 bytes on MCUs with more than 64 KB flash).
