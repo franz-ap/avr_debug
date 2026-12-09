@@ -340,7 +340,7 @@ extern "C" {
  * While a RAM breakpoint or watchpoint is set, the stub's INTx interrupt runs
  * after every instruction and - having the highest priority - normally keeps
  * all other interrupt handlers of the program from running: millis(),
- * delay(), Serial etc. stop working.
+ * Serial, etc. stop working.
  * 1 - After each check (if the program is not stopped), the stub lets one
  *     pending interrupt handler of the program run. It runs nested on the
  *     stub's internal stack, which is enlarged by AVR8_ISR_WINDOW_STACK bytes.
