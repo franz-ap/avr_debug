@@ -592,24 +592,25 @@ uint8_t debug_unwatch_id(const uint8_t watchpt_id);
 #if AVR8_CANARY_WATCH_IS_AVAIL
 /**
  * Set a canary watchpoint: fill a free RAM area with AVR8_CANARY_VALUE and
- * report every byte in it which no longer contains this value.
+ * later report every byte in it which no longer contains this value.
  * Intended to find stray writes into the free RAM between heap and stack.
+ * The canary area is not fixed. Its limits follow the program:
  * - The upper end follows the stack: when the stack grows into the area,
  *   the area shrinks silently (no hit). The lowest stack pointer seen so far
  *   minus AVR8_CANARY_STACK_MARGIN bytes is the upper limit.
  * - The lower end follows the heap: when malloc() moves the heap end (__brkval)
  *   into the area, the area shrinks silently (no hit).
+ * - It never expands back to the previous size, avoiding false alarms.
  * - A hit reports the address of the damaged byte (watch_addr), the canary
  *   value (old_value) and the found value (new_value), len = 1.
  *   Stand-alone mode: the byte is refilled with the canary value afterwards,
- *   so the area keeps its size and repeated stray writes are counted.
+ *      so the area keeps its size and repeated stray writes are counted.
  *   GDB mode: the program stops with a plain SIGTRAP (GDB does not know this
- *   watchpoint); the damaged byte is left as is and becomes the new upper end
- *   of the area (see debug_canary_status()).
+ *      watchpoint); the damaged byte is left as is and becomes the new upper
+ *      end of the area (see debug_canary_status()).
  * - With AVR8_CANARY_CHUNK > 0 a hit is detected some instructions late,
  *   see there.
- * - Only one canary watchpoint can exist; calling this function again
- *   replaces it. It occupies one of the AVR8_MAX_WATCHES slots.
+ * - A canary watchpoint occupies one of the AVR8_MAX_WATCHES slots.
  * - debug_init() must have been called before.
  *
  * @param p_start     Pointer to the first byte of the area to be watched.
@@ -619,22 +620,49 @@ uint8_t debug_unwatch_id(const uint8_t watchpt_id);
  *                    NULL for the current stack pointer minus the safety
  *                         margin (higher values are reduced to that
  *                         unless you disable auto_follow).
- * @param auto_follow 1: The canary area is not fixed. Its limits follow
- *                       the program: When the heap or the stack grows
- *                       into the area, the area shrinks silently.
- *                       It never expands back to the previous size,
- *                       avoiding false alarms.
- *                       In most cases you will want this mode.
- *                       (Here, any value <> 0 will be taken as 1.)
- *                    0: No automatic adjustment of the area limits.
- *                       This is the "I know, what I am doing!" mode.
- *                       Be very careful with that.
  * @return       Watchpoint ID > 0 on success (as in debug_watch_hit_t::watchpt_id);
  *               0 if the area is empty or invalid, no watchpoint slot is free,
  *               debug_init() was not called or watchpoints are not supported
  *               in the current mode.
  */
-uint8_t debug_watch_canary (void* p_start, void* p_end, uint8_t auto_follow);
+uint8_t debug_watch_canary (void* p_start, void* p_end);
+
+
+/**
+ * Set a canary watchpoint: fill a free RAM area with AVR8_CANARY_VALUE and
+ * later report every byte in it which no longer contains this value.
+ * Intended to find stray writes into a (free) RAM area.
+ * Unlike the standard debug_watch_canary(), this function adds a canary
+ * watchpoint with fixed lower and upper end. There is no "safety net", that
+ * would adjust the limits in case you tried to overwrite the active stack, etc.
+ * This is the "Trust me, I know, what I am doing!" version.
+ * Be very careful with that.
+ * Everything else works exactly like with debug_watch_canary():
+ * - A hit reports the address of the damaged byte (watch_addr), the canary
+ *   value (old_value) and the found value (new_value), len = 1.
+ *   Stand-alone mode: the byte is refilled with the canary value afterwards,
+ *      so the area keeps its size and repeated stray writes are counted.
+ *   GDB mode: the program stops with a plain SIGTRAP (GDB does not know this
+ *      watchpoint); the damaged byte is left as is and becomes the new upper
+ *      end of the area (see debug_canary_status()).
+ * - With AVR8_CANARY_CHUNK > 0 a hit is detected some instructions late,
+ *   see there.
+ * - A canary watchpoint occupies one of the AVR8_MAX_WATCHES slots.
+ * - debug_init() must have been called before.
+ *
+ * @param p_start     Pointer to the first byte of the area to be watched.
+ *                    NULL for the current end of the heap (__brkval, or
+ *                         the heap start if malloc() was not used yet).
+ * @param p_end       First byte after the area.
+ *                    NULL for the current stack pointer minus the safety
+ *                         margin (higher values are reduced to that
+ *                         unless you disable auto_follow).
+ * @return       Watchpoint ID > 0 on success (as in debug_watch_hit_t::watchpt_id);
+ *               0 if the area is empty or invalid, no watchpoint slot is free,
+ *               debug_init() was not called or watchpoints are not supported
+ *               in the current mode.
+ */
+uint8_t debug_watch_canary_fixed (void* p_start, void* p_end);
 
 
 /**

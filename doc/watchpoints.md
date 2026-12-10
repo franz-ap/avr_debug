@@ -210,19 +210,24 @@ every byte that later no longer contains it.
 ```c
 // Add a canary watchpoint:
 uint8_t debug_watch_canary (void* p_start, void* p_end);
+uint8_t debug_watch_canary_fixed (void* p_start, void* p_end);
 // Remove the first canary watchpoint:
 uint8_t debug_unwatch_canary (void);
 // Retrieve the current limits of the watched area:
 uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi);
 ```
 
-* `debug_watch_canary (NULL, NULL, x)` fills the free RAM between the end of the
+* `debug_watch_canary (NULL, NULL)` fills the free RAM between the end of the
   heap and the stack, and starts watching it. You can also give the area
   explicitly. `p_start` points to the first byte in the area,
   `p_end` points to the first byte <u>after</u> the area to be watched.
-  `end` is never above the current stack pointer minus a safety margin.
-  Your input would be adjusted otherwise. So, the live stack is not overwritten.
   The function returns the watchpoint ID, or 0 on failure.
+  `p_end` is never above the current stack pointer minus a safety margin.
+  Your input would be adjusted otherwise. So, the live stack is not overwritten.
+  The canary area is not fixed. Its limits follow the program (details below).
+* `debug_watch_canary_fixed()` is just like `debug_watch_canary()`,
+  but without the automatic limit adaptation and without the "safety net".
+  Use it very carefully and only if you are sure.
 * `debug_unwatch_canary()` removes the first canary watchpoint.
   You may want to use `debug_unwatch_id()` instead, if you have more than one.
 * `debug_canary_status()` returns the current limits of the watched area.
