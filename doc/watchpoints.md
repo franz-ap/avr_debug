@@ -114,6 +114,7 @@ But simavr has its own gdb mode anyway. So, you do not need avr_debug there.
 | `AVR8_BACKTRACE_DEPTH` | 8 | Stand-alone mode: maximum number of backtrace entries to be recorded. |
 | `AVR8_ISR_WINDOW` | 0 | `1:` In GDB mode with RAM breakpoints: let the program's interrupt handlers run while breakpoints/watchpoints are set, see *"cons of RAM breakpoints"* in *doc/avr_debug.pdf* and *"Interrupts of the program"* below. Always on in stand-alone mode.<br>`0:` Default. Keep the behavior of the pre-November-2026 version of avr8_stub. |
 | `AVR8_ISR_WINDOW_STACK` | 64 | If `AVR8_ISR_WINDOW 1`: extra bytes of the stub's internal stack for these interrupt handlers. |
+| `AVR8_STUB_SANITY_CHECK` | 0 | `1:` Compiles also `test_check_stack_usage()`. Recommended, if you tweak `AVR8_ISR_WINDOW_STACK` and/or `GDB_STACKSIZE`. |
 | `AVR8_CANARY_VALUE` | 0xA5 | Value the canary area is filled with. |
 | `AVR8_CANARY_CHUNK` | 64 | Bytes of the canary area checked per instruction. `0` = whole area every time (finds exact PC, but very slow). |
 | `AVR8_CANARY_STACK_MARGIN` | 16 | Bytes below the lowest stack pointer seen which are not checked. |
@@ -124,6 +125,19 @@ All options use `#ifndef`, so they can also be set as compiler flags
 **Arduino IDE:** the library's `avr8-stub.c` is compiled separately from the
 sketch. A `#define` in the sketch does **not** change the library. Edit
 `avr8-stub.h` in the library folder, or add the flag to the compiler options.
+
+### Sanity check
+
+Interrupt handlers run on the stub's internal stack. Its size can be configured
+using `GDB_STACKSIZE` and `AVR8_ISR_WINDOW_STACK`.
+With `AVR8_STUB_SANITY_CHECK` enabled (`1`), you can use
+```c
+/* Returns how many bytes are NOT used from given stack buffer. */
+uint8_t test_check_stack_usage (void);
+```
+to verify, that the provided stack size is sufficient and no stack overflow
+occurred.
+
 
 ## Interrupts of the program (AVR8_ISR_WINDOW)
 
@@ -244,6 +258,7 @@ uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi)
 
 Each canary watchpoint uses one of the `AVR8_MAX_WATCHES` slots and needs no
 additional RAM (compared to standard watchpoints).
+
 
 
 ### Heap and stack are allowed to grow
@@ -531,7 +546,7 @@ Canary auto watchpoint #163 hit.  (1 Wp hit since last query)
   Note: AVR8_CANARY_CHUNK is > 0. So, PC and backtrace below were recorded
         several cycles AFTER that write.
         Address and values are correct, but the PC is probably not accurate!
-        You may now want to set an exact watchpoint to that address to find
+        You may now want to set a standard watchpoint to that address to find
         the exact PC and backtrace.
         Alternatively, you could set AVR8_CANARY_CHUNK=0.
         That would make your program run VERY slow.
@@ -654,3 +669,19 @@ __do_global_ctors at ??:?
 Please be aware, that the above mentioned heuristic has its limits:
 The 3 lines about `setup` are false positives. Ignore/skip them.
 The rest of *avr-addr2line*'s output is correct.
+
+
+
+**Output E: Sanity check**
+
+The compiler flags were like before, plus `-DAVR8_STUB_SANITY_CHECK=1`.
+```
+avr8-stub stand-alone watchpoint example
+========================================
+...
+Stack growth watchpoint with ID 149 added successfully.
+Info: 131 byte(s) left in avr8-stub's internal stack. Good.
+demo 0, uptime: 3 s: setName (Anna)
+...
+```
+

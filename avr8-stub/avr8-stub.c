@@ -813,12 +813,12 @@ static inline void save_regs1 (void);
 static inline void save_regs2 (void);
 static inline void quickcheck (void);
 
-/* Helpers for determining required size of our stack and for printing to console*/
-#ifdef AVR8_STUB_DEBUG
+/* Helpers for determining required size of our stack and for printing to console */
+#if defined(AVR8_STUB_DEBUG)  ||  (AVR8_STUB_SANITY_CHECK > 0)
 #define		GDB_STACK_CANARY	(0xBA)
 uint8_t test_check_stack_usage(void);
 static void wfill_stack_canary(uint8_t* buff, uint16_t size);
-static uint8_t wcheck_stack_usage(uint8_t* buff, uint16_t size );	/* returns how many bytes are used from given buffer */
+static uint8_t wcheck_stack_usage(uint8_t* buff, uint16_t size );	/* Returns how many bytes are NOT used from given buffer */
 /* Helper for writing debug message to console when debugging this debugger */
 static void test_print_hex(const char* text, uint16_t num);
 #endif	/* AVR8_STUB_DEBUG */
@@ -1084,7 +1084,7 @@ void debug_init(void)
 #endif
 #endif
 
-#ifdef AVR8_STUB_DEBUG
+#if defined(AVR8_STUB_DEBUG)  ||  (AVR8_STUB_SANITY_CHECK > 0)
 	/* For testing stack usage only - fill stack with canary values  */
 	wfill_stack_canary((uint8_t*)stack, GDB_STACKSIZE);
 #endif
@@ -4178,7 +4178,7 @@ static void optiboot_page_write(optiboot_addr_t address)
 #endif
 
 
-#ifdef AVR8_STUB_DEBUG
+#if defined(AVR8_STUB_DEBUG)  ||  (AVR8_STUB_SANITY_CHECK > 0)
 /* Helper for tests...
   Returns how many bytes are NOT used from given stack buffer.
   Starts from the end (buffer[size-1]).
@@ -4195,9 +4195,14 @@ uint8_t test_check_stack_usage(void)
 	return wcheck_stack_usage((uint8_t*)stack, GDB_STACKSIZE);
 }
 
+/* Returns how many bytes are NOT used from given buffer */
 static uint8_t wcheck_stack_usage(uint8_t* buff, uint16_t size )
 {
 	uint16_t i;
+	/* Idea for the future: Start from 0 instead, to make sure, that *every*
+	 * byte in the 'unused' part of the stack still contains the canary value.
+	 * Just to increase the chance to catch the rare case
+	 * "canary value written by stack push". */
 	for ( i = size-1; i>0; i--)
 	{
 		/* look for untouched byte of memory with canary value */
@@ -4205,7 +4210,7 @@ static uint8_t wcheck_stack_usage(uint8_t* buff, uint16_t size )
 			return i;
 	}
 
-	return size;
+	return 0;  // Not a single byte of our internal stack contained the canary value.
 }
 
 static void wfill_stack_canary(uint8_t* buff, uint16_t size)
@@ -4214,7 +4219,10 @@ static void wfill_stack_canary(uint8_t* buff, uint16_t size)
 	for (i=0; i<size; i++ )
 		buff[i] = GDB_STACK_CANARY;
 }
+#endif	/* if defined(AVR8_STUB_DEBUG)  ||  (AVR8_STUB_SANITY_CHECK > 0) */
 
+
+#ifdef AVR8_STUB_DEBUG
 /* Print text and number to debug console */
 __attribute__((optimize("-Os")))
 static void test_print_hex(const char* text, uint16_t num){
@@ -4229,7 +4237,6 @@ static void test_print_hex(const char* text, uint16_t num){
 	buff[5] = 0;
 	debug_message(buff);
 }
-
 #endif	/* AVR8_STUB_DEBUG */
 
 

@@ -146,7 +146,7 @@ void printHit (uint8_t count, const debug_watch_hit_t& hit)
     #if AVR8_CANARY_CHUNK > 0
     Serial.println (F("  Note: AVR8_CANARY_CHUNK is > 0. So, PC and backtrace below were recorded several cycles AFTER that write."));
     Serial.println (F("        Address and values are correct, but the PC is probably not accurate!"));
-    Serial.println (F("        You may now want to set an exact watchpoint to that address to find the exact PC and backtrace."));
+    Serial.println (F("        You may now want to set a standard watchpoint to that address to find the exact PC and backtrace."));
     Serial.println (F("        Alternatively, you could set AVR8_CANARY_CHUNK=0. That would make your program run VERY slow."));
     #endif
   }
@@ -185,12 +185,40 @@ void printHit (uint8_t count, const debug_watch_hit_t& hit)
 #endif
 
 
+#if AVR8_STUB_SANITY_CHECK
+// Run a quick sanity check, inform about the result.
+// @param inf_always 0 ... Output only in case of problems or warnings
+//                   >0 .. Always report the current status.
+void check_avr8_stub_sanity (uint8_t inf_always)
+{
+  uint8_t n_bytes_left = test_check_stack_usage ();
+  char    buf[80];
+  if (! n_bytes_left)
+    INFO_MSG ("avr8-stub's internal stack is FULL. Expect strange behavior! Please increase GDB_STACKSIZE.");
+  else
+  {
+    if (n_bytes_left <= 4)
+    {
+      snprintf (buf, sizeof(buf), "Info: avr8-stub's internal stack is almost full: %d byte(s) left.\n", (int)n_bytes_left);
+      INFO_MSG (buf);
+      INFO_MSG ("You may want to increase GDB_STACKSIZE.");
+    }
+    else
+    {
+      if (inf_always)
+      {
+        snprintf (buf, sizeof(buf), "Info: %d byte(s) left in avr8-stub's internal stack. Good.\n", (int)n_bytes_left);
+        INFO_MSG (buf);
+      }
+    }
+  }
+}  // check_avr8_stub_sanity
+#endif  // AVR8_STUB_SANITY_CHECK
+
 
 void setup (void)
 {
-  //dbg_start ();  // Initialize the stub if __DEBUG__ is defined. Does not touch the UART, if AVR8_STANDALONE_WATCH is enabled.
-  debug_init ();  // Initialize the stub. Does not touch the UART, if AVR8_STANDALONE_WATCH is enabled.
-  sei();
+  dbg_start ();  // Initialize the stub if __DEBUG__ is defined. Does not touch the UART, if AVR8_STANDALONE_WATCH is enabled.
 # if AVR8_STANDALONE_WATCH
   Serial.begin (115200);
   Serial.println (F("avr8-stub stand-alone watchpoint example"));
@@ -280,6 +308,10 @@ void loop (void)
 {
   static uint8_t    user = 0;
 
+# if AVR8_STUB_SANITY_CHECK
+  check_avr8_stub_sanity (!(user % 12));// Stub sanity info every 12th loop or earlier if necessary.
+# endif
+
   nextUser (user++);                    // Every 4th call corrupts settings.mode.
 # if AVR8_CANARY_WATCH_IS_AVAIL
   wildWrite (user);                     // Every 10th call writes into the free RAM.
@@ -306,7 +338,6 @@ void loop (void)
     (void)debug_watch_get_hit (NULL);  // ... so, discard that (expected) hit.
   }
 # endif
-
 
 /*# ifdef AVR8_STUB_DEBUG   // Extra output for advanced users who need to debug the debugger (gdb stub) itself.
   extern uint8_t  G_Debug_INTxCount;  // How many times external INTx ISR was called
