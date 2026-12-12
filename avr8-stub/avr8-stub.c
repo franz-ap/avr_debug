@@ -1973,7 +1973,9 @@ static bool_t gdb_check_canary (struct gdb_watch *w, uint8_t w_id)
 			old_val = lo;
 			w->addr = lo = limit;
 			if (wp_type == dbg_wpty_heap_growth) { // Yes, we waited for this.
+				#if AVR8_STANDALONE_WATCH
 				gdb_record_watch_hit ((uint16_t)&lo, sizeof(lo), (uint8_t *)&old_val, (w_id | wp_type));
+				#endif
 				return TRUE;  // Hit
 			}
 		} // Heap size increased
@@ -1983,7 +1985,9 @@ static bool_t gdb_check_canary (struct gdb_watch *w, uint8_t w_id)
 			old_val      = hi;
 			w->canary.hi = hi = limit;
 			if (wp_type == dbg_wpty_stack_growth) { // Yes, we waited for this.
+				#if AVR8_STANDALONE_WATCH
 				gdb_record_watch_hit ((uint16_t)&hi, sizeof(hi), (uint8_t *)&old_val, (w_id | wp_type));
+				#endif
 				return TRUE;  // Hit
 			}
 		} // Stack size increased

@@ -50,7 +50,7 @@
 #include <avr_debugger.h>  // For convenience functions. Will also #include <avr8-stub.h>
 
 #if !defined(AVR8_STANDALONE_WATCH) || (! AVR8_STANDALONE_WATCH)
-  #warning Please set AVR8_STANDALONE_WATCH to 1 in your makefile or in the library file avr8-stub.h, if you want the stand-alone demonstration.
+  #warning Please set AVR8_STANDALONE_WATCH to 1 in your makefile or in the library file avr8-stub.h, if you want the *stand-alone* demonstration.
 #endif
 #if AVR8_STANDALONE_WATCH  &&  (! (AVR8_LOCAL_WATCH_SUPPORT >= 2))
   #error Please set AVR8_LOCAL_WATCH_SUPPORT to 2 in your makefile or in the library file avr8-stub.h. Required to run this demo in stand-alone debug mode.
@@ -92,7 +92,7 @@ __attribute__((noinline)) void setName (const char* newName)
 {
   INFO_MSG ("setName (");
   INFO_MSG (newName);
-  INFO_MSG (F(")\n"));
+  INFO_MSG (")\n");
   strcpy (settings.name, newName);   // BUG: "Kimberly" needs 9 bytes
 } // setName
 
@@ -243,8 +243,9 @@ void setup (void)
   uint8_t watchpt_id_demo1;
   if (watchpt_id_demo1 = dbg_watch (demo_vari))
   {
-    INFO_MSG ("Local watchpoint for 'demo_vari' with ID "); INFO_MSG (watchpt_id_demo1);
-    INFO_MSG (" added successfully.\n");
+    char buf[100];
+    snprintf (buf, sizeof(buf), "Local watchpoint for 'demo_vari' with ID %d added successfully.\n", (int)watchpt_id_demo1);
+    INFO_MSG (buf);
   }
   else
     INFO_MSG ("dbg_watch(demo_vari) FAILED - check configuration, e.g.: AVR8_WATCH_MAXLEN < sizeof(long)?\n");
@@ -253,8 +254,9 @@ void setup (void)
   uint8_t watchpt_id_mode;
   if (watchpt_id_mode = debug_watch (&settings.mode, sizeof(settings.mode)))
   {
-    INFO_MSG ("Local watchpoint for 'mode' with ID "); INFO_MSG (watchpt_id_mode);
-    INFO_MSG (" added successfully.\n");
+    char buf[100];
+    snprintf (buf, sizeof(buf), "Local watchpoint for 'mode' with ID %d added successfully.\n", (int)watchpt_id_mode);
+    INFO_MSG (buf);
   }
   else
     INFO_MSG ("debug_watch(mode) FAILED - check configuration\n");
@@ -269,7 +271,7 @@ void setup (void)
   {
     wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // Somewhere in the middle
     char buf[50];
-    INFO_MSG (F("Canary watchpoint(area) with ID "));
+    INFO_MSG ("Canary watchpoint(area) with ID ");
     snprintf (buf, sizeof(buf), "%d, range: 0x%.4x .. 0x%.4x, ", watchpt_id_canary, lo, hi-1);
     INFO_MSG (buf);
     INFO_MSG ("added successfully.\n");
