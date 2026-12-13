@@ -24,6 +24,9 @@
 //        #define AVR8_MAX_WATCHES         (5)   // demo_vari, mode, canary, ...
 //    and for stack and heap growth watchpoint demo in addition
 //        #define AVR8_HEAP_STACK_DEMO     (1)
+//    In case you do not want this demo program to set watchpoints by itself,
+//    e.g. because you want to do that via GDB, you can
+//        #define AVR8_DEMO_NO_SELF_WATCH
 //    Defining them in this sketch would NOT be enough, because the library's
 //    avr8-stub.c is compiled separately and never sees the sketch's defines.
 //    Keep the defaults AVR8_BREAKPOINT_MODE 1 and AVR8_LOAD_SUPPORT 0.
@@ -50,7 +53,7 @@
 #include <avr_debugger.h>  // For convenience functions. Will also #include <avr8-stub.h>
 
 #if !defined(AVR8_STANDALONE_WATCH) || (! AVR8_STANDALONE_WATCH)
-  #warning Please set AVR8_STANDALONE_WATCH to 1 in your makefile or in the library file avr8-stub.h, if you want the *stand-alone* demonstration.
+  #warning Info: Please set AVR8_STANDALONE_WATCH to 1 in your makefile or in the library file avr8-stub.h, if you want the *stand-alone* demonstration.
 #endif
 #if AVR8_STANDALONE_WATCH  &&  (! (AVR8_LOCAL_WATCH_SUPPORT >= 2))
   #error Please set AVR8_LOCAL_WATCH_SUPPORT to 2 in your makefile or in the library file avr8-stub.h. Required to run this demo in stand-alone debug mode.
@@ -227,6 +230,16 @@ void setup (void)
 # else
 #   ifdef __DEBUG__
       debug_message ("avr8-stub watchpoint example");
+      debug_message ("============================");
+#     if AVR8_LOCAL_WATCH_SUPPORT >= 3
+         debug_message ("Local (simulated) hardware watchpoints and canary watchpoints are available.");
+#     else
+#        if AVR8_LOCAL_WATCH_SUPPORT >= 1
+            debug_message ("Local (simulated) hardware watchpoints are available.");
+#        else
+            debug_message ("avr8-stub does not provide hardware watchpoints.");
+#        endif
+#     endif
 #   else
       Serial.println (F("Running in normal (non-debug) mode."));
 #   endif
@@ -237,7 +250,7 @@ void setup (void)
   settings.mode = 3;            // Legitimate write - before the watchpoint is set
   setName ("Init");
 
-# if AVR8_LOCAL_WATCH_SUPPORT >= 2
+# if (AVR8_LOCAL_WATCH_SUPPORT >= 2)  &&  (!defined (AVR8_DEMO_NO_SELF_WATCH))
   // Add a watchpoint for demo_vari, just to have more than one watchpoint and to
   // show the convenience function dbg_watch.
   uint8_t watchpt_id_demo1;
@@ -262,7 +275,7 @@ void setup (void)
     INFO_MSG ("debug_watch(mode) FAILED - check configuration\n");
 # endif
 
-# if AVR8_CANARY_WATCH_IS_AVAIL
+# if (AVR8_CANARY_WATCH_IS_AVAIL)  &&  (!defined (AVR8_DEMO_NO_SELF_WATCH))
   // Fill the free RAM between heap end and stack with canary values and watch it.
   uint16_t lo, hi;
   uint8_t  watchpt_id_canary = 0;       // Watchpoint ID of the canary watchpoint
@@ -301,6 +314,10 @@ void setup (void)
   else
     INFO_MSG ("debug_watch_stack_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
 # endif  // AVR8_HEAP_STACK_DEMO
+# else
+#   if AVR8_HEAP_STACK_DEMO
+#     warning Info: Not setting heap/stack growth watchpoints for AVR8_HEAP_STACK_DEMO, because you defined AVR8_DEMO_NO_SELF_WATCH. You may want to do that yourself, in GDB.
+#   endif
 # endif  // AVR8_CANARY_WATCH_IS_AVAIL
 } // setup
 
