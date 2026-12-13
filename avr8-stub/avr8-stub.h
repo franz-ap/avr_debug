@@ -292,8 +292,9 @@ extern "C" {
 #if AVR8_WATCH_MAXLEN < 1
 #  error AVR8_WATCH_MAXLEN must be >= 1
 #endif
-#if AVR8_WATCH_MAXLEN > 127 // The most sign. bit of len (0x80) is reserved for Canary/special purpose watching: GDB_IS_CANARY_SPC
-#  error AVR8_WATCH_MAXLEN must be <= 127
+#if AVR8_WATCH_MAXLEN > 63 // The two most sign. bits of len are reserved: 0x80 for Canary/special purpose watching
+                           // (GDB_IS_CANARY_SPC), 0x40 marks standard watchpoints set by GDB (GDB_WATCH_FROM_GDB).
+#  error AVR8_WATCH_MAXLEN must be <= 63
 #endif
 
 

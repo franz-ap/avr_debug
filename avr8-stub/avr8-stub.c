@@ -643,6 +643,8 @@ struct gdb_watch
 	                                  /* i.e. address of the first byte of the area (start)  */
 	uint8_t  len;                     /* Standard watchpoint:                                */
 	                                  /*   Number of bytes watched: 1 .. AVR8_WATCH_MAXLEN   */
+	                                  /*   (bits 0..5, see GDB_WATCH_LEN(w)); bit 0x40 set: */
+	                                  /*   set by GDB (Z2), see GDB_WATCH_FROM_GDB           */
 	                                  /* Special, non-standard watchpoints:                  */
 	                                  /*   Highest bit 0x80 is set: GDB_IS_CANARY_SPC(w)     */
 	                                  /*   See avr8-stub.h: debug_watchpt_type_t             */
@@ -656,6 +658,16 @@ struct gdb_watch
 #endif
 	};
 };
+
+/* Standard watchpoints (bit 0x80 of len clear): bit 0x40 of len marks a watchpoint
+ * set by GDB (packet Z2). Only for these, the stop reply contains "watch:<addr>;".
+ * GDB does not know watchpoints set by the program (debug_watch()); a "watch:" for an
+ * unknown address makes GDB resume the program silently, so those are reported as
+ * plain SIGTRAP. AVR8_WATCH_MAXLEN <= 63 is checked in avr8-stub.h. */
+#define GDB_WATCH_FROM_GDB        (0x40)
+#define GDB_WATCH_IS_FROM_GDB(w)  ((w)->len & GDB_WATCH_FROM_GDB)
+/* Number of bytes watched by a standard watchpoint (without the flag bits) */
+#define GDB_WATCH_LEN(w)          ((w)->len & 0x3F)
 
 #if AVR8_CANARY_WATCH_IS_AVAIL
 /* The most significant bit of len (0x80) indicates Canary/special purpose watching, if set.
@@ -783,7 +795,7 @@ static uint8_t safe_pgm_read_byte(uint32_t rom_addr_b);
 #endif	/* ! AVR8_STANDALONE_WATCH */
 
 #if AVR8_LOC_WATCH_IS_AVAIL
-	static bool_t gdb_insert_watch(uint16_t addr, uint8_t len);
+	static bool_t gdb_insert_watch(uint16_t addr, uint8_t len, uint8_t from_gdb);
 	static bool_t gdb_remove_watch_addr(uint16_t addr);
 	static bool_t gdb_remove_watch_slot(uint8_t slot_idx);
 	static bool_t gdb_check_watches(void);
@@ -1715,7 +1727,7 @@ static void gdb_insert_remove_breakpoint(const uint8_t *buff)
 			break;
 		}
 		if (buff[0] == 'Z') {
-			if ( (sz <= AVR8_WATCH_MAXLEN) && gdb_insert_watch((uint16_t)rom_addr_b, (uint8_t)sz) )
+			if ( (sz <= AVR8_WATCH_MAXLEN) && gdb_insert_watch((uint16_t)rom_addr_b, (uint8_t)sz, 1) )
 				gdb_send_reply("OK");
 			else
 				gdb_send_reply("E51");	/* Unable to set watchpoint */
@@ -1748,12 +1760,16 @@ static void gdb_insert_remove_breakpoint(const uint8_t *buff)
  *
  * @param addr  RAM address of the watched memory (without GDB's 0x800000 offset).
  * @param len   Number of bytes to watch; 1 to AVR8_WATCH_MAXLEN.
+ * @param from_gdb  1: set by GDB (packet Z2); hits are reported with "watch:<addr>;".
+ *                  0: set by the program (debug_watch()); hits are reported as plain
+ *                     SIGTRAP, because GDB does not know this watchpoint.
+ *                  If a watchpoint on the same address exists, the last caller wins.
  * @return      Watchpoint ID > 0 if the watchpoint was set (or an existing watchpoint
  *                on the same address was updated);
  *              0 if no free watchpoint slot is available or the parameters are invalid.
  */
 __attribute__((optimize("-Os")))
-static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len)
+static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len, uint8_t from_gdb)
 {
 	uint8_t i;
 	uint8_t watchpt_id = 0;
@@ -1781,7 +1797,7 @@ static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len)
 	if (!free_w->addr)
 		gdb_ctx->watch_cnt++;	/* A new watchpoint, not an update */
 
-	free_w->len  = len;
+	free_w->len  = len | (from_gdb ? GDB_WATCH_FROM_GDB : 0);
 	memcpy(free_w->old, (const void*)addr, len); /* Store reference value */
 	free_w->addr = addr;
 	return watchpt_id;
@@ -1885,13 +1901,16 @@ static bool_t gdb_check_watches (void)
 			continue;
 		}
 #endif
-		if (memcmp(w->old, (const void*)w->addr, w->len) != 0) {
+		if (memcmp(w->old, (const void*)w->addr, GDB_WATCH_LEN(w)) != 0) {
 #if AVR8_STANDALONE_WATCH
-			gdb_record_watch_hit(w->addr, w->len, w->old, i+1);
+			gdb_record_watch_hit(w->addr, GDB_WATCH_LEN(w), w->old, i+1);
 #else
-			gdb_ctx->watch_hit = w->addr;
+			/* Report "watch:<addr>;" only for watchpoints GDB knows (set by Z2).
+			   A hit of a watchpoint set by the program stops as plain SIGTRAP. */
+			if (GDB_WATCH_IS_FROM_GDB(w))
+				gdb_ctx->watch_hit = w->addr;
 #endif
-			memcpy(w->old, (const void*)w->addr, w->len);
+			memcpy(w->old, (const void*)w->addr, GDB_WATCH_LEN(w));
 			return TRUE;
 		}
 	}
@@ -3077,7 +3096,7 @@ uint8_t debug_watch (const volatile void* addr, uint8_t len)
 
 	cSREG = SREG;	/* store SREG value */
 	cli();			/* the stub ISR must not access the watchpoints meanwhile */
-	watchpt_id = gdb_insert_watch((uint16_t)(uintptr_t)addr, len);
+	watchpt_id = gdb_insert_watch((uint16_t)(uintptr_t)addr, len, 0);
 	if (watchpt_id)
 		gdb_enable_swinterrupt();	/* start checking after every instruction */
 	SREG = cSREG;	/* restore SREG value (I-bit) */
