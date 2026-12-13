@@ -1309,11 +1309,16 @@ static void handle_exception(void)
 			for (pkt_checksum = 0, b = getDebugChar();
 				 b != '#'; b = getDebugChar())
 			{
-				gdb_ctx->buff[gdb_ctx->buff_sz++] = b;
+				/* Never write beyond buff: packets longer than AVR8_MAX_BUFF (e.g. qSupported
+				   of newer GDB versions, about 150 chars) are truncated. The dropped chars are
+				   still part of the checksum, so the packet is acknowledged and the beginning
+				   (enough to identify the command) is processed. */
+				if (gdb_ctx->buff_sz < AVR8_MAX_BUFF)
+					gdb_ctx->buff[gdb_ctx->buff_sz++] = b;
 				pkt_checksum += b;
 				WDTRESET();
 			}
-			gdb_ctx->buff[gdb_ctx->buff_sz] = 0;
+			gdb_ctx->buff[gdb_ctx->buff_sz] = 0;	/* buff_sz <= AVR8_MAX_BUFF; buff has AVR8_MAX_BUFF+1 bytes */
 
 			checksum  = hex2nib(getDebugChar()) << 4;
 			checksum |= hex2nib(getDebugChar());
