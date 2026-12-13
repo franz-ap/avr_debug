@@ -2992,7 +2992,7 @@ void debug_message(const char* msg)
 
 /**
  * Send text message to gdb console.
- * @param msg       The message text to be sent to GDB.
+ * @param msg       The message text to be sent to GDB. NULL is ok.
  * @param append_nl 1: The function appends "\n" to the msg.
  *                  0: It sends only the text.
  *                  Any other value will be taken as '1'.
@@ -3003,13 +3003,27 @@ void debug_message2(const char* msg, const uint8_t append_nl)
 {
 	uint8_t cSREG;
 	char c;
+
+	if (msg  &&  strlen(msg) >= ((AVR8_MAX_BUFF/2)-4))
+	{   // The message would be truncated (below), if we sent it in one piece.
+		// Send it character by character instead. Speed is not an issue in this case.
+		char buf[2];
+		buf[1] = '\0';
+		while (*msg)
+		{
+			buf[0] = *msg++;
+			debug_message2 (buf, ((*msg) ? 0 : append_nl));
+		}
+		return;
+	}
+
 	uint8_t i = 0;
 	cSREG = SREG; /* store SREG value */
 	cli();	/* disable interrupts */
 
 
 	gdb_ctx->buff[i++] = 'O';	/* message to display in gdb console */
-	while ( *msg && i < (AVR8_MAX_BUFF-4) )
+	while ( msg  &&  *msg  &&  i < (AVR8_MAX_BUFF-4) )
 	{
 		c = *msg++;
 		gdb_ctx->buff[i++] = nib2hex((c >> 4) & 0xf);

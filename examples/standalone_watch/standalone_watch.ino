@@ -65,7 +65,7 @@
 #else
 #  ifdef __DEBUG__
       // GDB connection expected. Send the text there.
-#     define INFO_MSG(txt)   debug_message(txt)
+#     define INFO_MSG(txt)   debug_message2(txt,0)
 #  else
 #     define INFO_MSG(txt)   Serial.print (txt)
 #  endif
