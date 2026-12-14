@@ -2845,8 +2845,12 @@ ISR(AVR8_SWINT_VECT, ISR_BLOCK ISR_NAKED )
 				gdb_ctx->target_running = 0;	/* stopped on a breakpoint or after step */
 				/* need to send state as we already read the command */
 				gdb_send_state(GDB_SIGINT);
-				/* UART ISR will be executed when we exit and handle further communication */
-				gdb_disable_swinterrupt();
+				/* Stop right here and communicate with GDB - like the trap path below.
+				 * Formerly we only disabled the sw interrupt and left the rest to the
+				 * UART ISR; but the 0x03 is already read, so the UART ISR ran only at
+				 * GDB's next char and the program kept running in between (wrong PC,
+				 * debug_message() packets GDB had to discard). */
+				handle_exception();
 				goto out;
 			}
 		}
