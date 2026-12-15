@@ -799,6 +799,9 @@ static uint8_t safe_pgm_read_byte(uint32_t rom_addr_b);
 	static bool_t gdb_remove_watch_addr(uint16_t addr);
 	static bool_t gdb_remove_watch_slot(uint8_t slot_idx);
 	static bool_t gdb_check_watches(void);
+#if ! AVR8_STANDALONE_WATCH
+	static void gdb_refresh_watches(void);
+#endif
 #endif
 
 #if AVR8_LOC_WATCH_IS_AVAIL && AVR8_CANARY_WATCH_IS_AVAIL
@@ -1364,6 +1367,12 @@ static void handle_exception(void)
 			  break;
 			}*/
 
+#if AVR8_LOC_WATCH_IS_AVAIL
+			/* The program resumes: changes made while it was stopped (set var,
+			   single step) must not be reported as watchpoint hits. */
+			if ( GDB_WATCH_ACTIVE() )
+				gdb_refresh_watches();
+#endif
 
 			if(gdb_ctx->singlestep_enabled || gdb_ctx->breakpoint_enabled || GDB_WATCH_ACTIVE())
 			{
@@ -1916,6 +1925,32 @@ static bool_t gdb_check_watches (void)
 	}
 	return FALSE;
 }  // gdb_check_watches
+
+
+#if ! AVR8_STANDALONE_WATCH
+/**
+ * GDB mode: take the current memory contents as the new reference values of all
+ * standard watchpoints. Called by handle_exception() right before the program
+ * is resumed (continue or step).
+ * While the program was stopped, the watched memory may have changed without
+ * being detected: by GDB ("set var", M/X packets), or by a single step (the
+ * INTx ISR goes to trap before checking the watchpoints). Without this refresh,
+ * the next check after resuming would report a hit the program did not cause.
+ * Canary and special purpose watchpoints are not touched: their union holds the
+ * area limits, not a copy of the memory.
+ * No parameters.
+ */
+static void gdb_refresh_watches (void)
+{
+	uint8_t i;
+	struct gdb_watch *w;
+
+	for (i = 0, w = gdb_ctx->watches; i < AVR8_MAX_WATCHES; i++, w++) {
+		if (w->addr  &&  !GDB_IS_CANARY_SPC(w))
+			memcpy(w->old, (const void*)w->addr, GDB_WATCH_LEN(w));
+	}
+}  // gdb_refresh_watches
+#endif	/* ! AVR8_STANDALONE_WATCH */
 
 
 
