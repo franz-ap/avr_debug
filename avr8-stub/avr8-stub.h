@@ -329,7 +329,7 @@ extern "C" {
  *     and AVR8_LOCAL_WATCH_SUPPORT >= 2.
  *     The pin of the external interrupt selected by AVR8_SWINT_SOURCE is still
  *     used by the stub.
- *     breakpoint() and debug_message() do nothing in this mode.
+ *     breakpoint() and debug_message...() do nothing in this mode.
  * 0 - Normal mode: debugging with GDB over UART.
  */
 #ifndef AVR8_STANDALONE_WATCH
@@ -348,7 +348,7 @@ extern "C" {
  *     Breakpoints inside these interrupt handlers do not trigger; changes of
  *     watched variables made by them are detected, but GDB shows the PC of
  *     the interrupted main program.
- *     Do not call breakpoint() or debug_message() from interrupt handlers.
+ *     Do not call breakpoint() or debug_message...() from interrupt handlers.
  * 0 - Original behaviour: no other interrupts while breakpoints are set.
  * In stand-alone mode (AVR8_STANDALONE_WATCH 1) the window is always used.
  * Not used with flash breakpoints: there the program runs at full speed and
@@ -483,23 +483,36 @@ void breakpoint(void);
 
 
 /**
- * Send text message to gdb console.
- * The function appends "\n" to the msg.
- * Note that GDB will queue the messages until "\n" (0x0a) is received; then
- * it displays the messages in console.
+ * Send text message to gdb console and append '\n' (0x0a).
+ * @param msg       The message text to be sent to GDB.
+ *                  NULL is ok.
  */
 void debug_message(const char* msg);
 
 /**
- * Send text message to gdb console.
- * @param msg       The message text to be sent to GDB.
- * @param append_nl 1: The function appends "\n" to the msg.
+ * Send text message to gdb console. Optional: append '\n' (0x0a)
+ * @param msg       The message text to be sent to GDB. NULL is ok.
+ * @param append_nl 1: The function appends '\n' to the msg.
  *                  0: It sends only the text.
  *                  Any other value will be taken as '1'.
- * Note that GDB will queue the messages until "\n" (0x0a) is received; then
+ * Note that GDB will queue the messages until '\n' (0x0a) is received; then
  * it displays the messages in console.
  */
 void debug_message2(const char* msg, const uint8_t append_nl);
+
+/**
+ * Send text message with given length to gdb console.
+ * @param msg       The message text to be sent to GDB.
+ *                  NULL is ok (will ignore len).
+ * @param len       # of characters to be sent, e.g. strlen(msg).
+ * @param append_nl 1: The function appends '\n' to the msg.
+ *                  0: It sends only the text.
+ *                  Any other value will be taken as '1'.
+ * Note that GDB will queue the messages until '\n' (0x0a) is received; then
+ * it displays the messages in console.
+ */
+void debug_message_len (const char* msg, uint8_t len, const uint8_t append_nl);
+
 
 
 #if (AVR8_LOCAL_WATCH_SUPPORT >= 2)

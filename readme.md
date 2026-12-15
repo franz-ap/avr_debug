@@ -19,8 +19,11 @@ This is debugger for Arduino based on GNU Debugger (GDB). The debugger is implem
   + New canary watchpoint (AVR8\_LOCAL\_WATCH\_SUPPORT >= 3): `debug_watch_canary()` fills the free RAM between heap and stack and reports stray writes into it, without additional RAM.
   + New option AVR8\_ISR\_WINDOW = 1: with RAM breakpoints, the program's interrupt handlers (millis, delay, Serial) keep running while breakpoints or watchpoints are set.
   + See [doc/watchpoints.md](doc/watchpoints.md) and the [example](examples/standalone_watch/standalone_watch.ino) in examples/standalone_watch.
-  + By default, the behavior of the previous version below will be kept. All new functions above need to be enabled intentionally.
-* `debug_message()` does not truncate long message texts anymore.
+  + Behavior of the previous version below kept by default. All new functions above need to be enabled intentionally.
+* Minor improvements:
+  + `debug_message()` does not truncate long message texts anymore.
+  + Added `debug_message2()`: optional '\\n' and `debug_message_len()`.
+  + Potential buffer overflow fixed (long incoming *$qSupported* message from GDB, depending on GDB version).
 
 **March 2022**
 + Added support for other UART than the default UART0 for Arduino Mega. (see AVR8_UART_NUMBER in avr8-stub.h).

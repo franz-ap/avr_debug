@@ -2953,20 +2953,28 @@ out:
 
 #if AVR8_STANDALONE_WATCH
 /* Stand-alone mode: there is no GDB to stop in, so breakpoint() and
- * debug_message() do nothing. They exist so that programs using them
+ * debug_message...() do nothing. They exist so that programs using them
  * (or the dbg_* macros) still compile and link. */
 void breakpoint(void)
 {
 }
 
-/**
- * Stand-alone mode: does nothing (there is no GDB console).
- *
- * @param msg  Ignored.
- */
 void debug_message(const char* msg)
 {
 	(void)msg;
+}
+
+void debug_message2 (const char* msg, const uint8_t append_nl)
+{
+	(void)msg;
+	(void)append_nl;
+}
+
+void debug_message_len (const char* msg, uint8_t l_max, const uint8_t append_nl)
+{
+	(void)msg;
+	(void)l_max;
+	(void)append_nl;
 }
 
 #else	/* ! AVR8_STANDALONE_WATCH */
@@ -3004,54 +3012,70 @@ void breakpoint(void)
 		"out	__SREG__, r31\n"	/* restore SREG */
 		"lds	r31, regs+31\n"		/* real value of r31 */
 		"ret \n");
-}  // breakpoint
-
-
-/*
- * Send text message to gdb console.
- * Note: GDB will queue the messages until "\n" (0x0a) is received; then
- * it displays the messages in console.
- */
-void debug_message(const char* msg)
-{
-	debug_message2 (msg, 1);
-}  // debug_message
+}   // breakpoint
 
 
 /**
- * Send text message to gdb console.
+ * Send text message to gdb console and append '\n' (0x0a).
+ * @param msg       The message text to be sent to GDB.
+ *                  NULL is ok.
+ */
+void debug_message (const char* msg)
+{
+	debug_message2 (msg, 1);
+}   // debug_message
+
+
+/**
+ * Send text message to gdb console. Optional: append '\n' (0x0a)
  * @param msg       The message text to be sent to GDB. NULL is ok.
- * @param append_nl 1: The function appends "\n" to the msg.
+ * @param append_nl 1: The function appends '\n' to the msg.
  *                  0: It sends only the text.
  *                  Any other value will be taken as '1'.
- * Note that GDB will queue the messages until "\n" (0x0a) is received; then
+ * Note that GDB will queue the messages until '\n' (0x0a) is received; then
  * it displays the messages in console.
  */
-void debug_message2(const char* msg, const uint8_t append_nl)
+void debug_message2 (const char* msg, const uint8_t append_nl)
 {
-	uint8_t cSREG;
-	char c;
+	debug_message_len (msg, (msg ? strlen(msg) : 0), append_nl);
+}   // debug_message2
 
-	if (msg  &&  strlen(msg) >= ((AVR8_MAX_BUFF/2)-4))
-	{   // The message would be truncated (below), if we sent it in one piece.
-		// Send it character by character instead. Speed is not an issue in this case.
-		char buf[2];
-		buf[1] = '\0';
-		while (*msg)
-		{
-			buf[0] = *msg++;
-			debug_message2 (buf, ((*msg) ? 0 : append_nl));
-		}
-		return;
+
+/**
+ * Send text message with given length to gdb console.
+ * @param msg       The message text to be sent to GDB.
+ *                  NULL is ok (will ignore len).
+ * @param len       # of characters to be sent, e.g. strlen(msg).
+ * @param append_nl 1: The function appends '\n' to the msg.
+ *                  0: It sends only the text.
+ *                  Any other value will be taken as '1'.
+ * Note that GDB will queue the messages until '\n' (0x0a) is received; then
+ * it displays the messages in console.
+ */
+void debug_message_len (const char* msg, uint8_t len, const uint8_t append_nl)
+{
+	if (! msg)
+		len = 0;
+	if ((! len)  &&  (! append_nl))
+			return;   // No message to be sent and no '\n' either. Nothing to do here at all.
+
+	// Output long texts in chunks of ((AVR8_MAX_BUFF/2)-3) characters.
+	while (len > ((AVR8_MAX_BUFF/2)-3))
+	{
+		debug_message_len (msg, ((AVR8_MAX_BUFF/2)-3), 0);
+		msg += ((AVR8_MAX_BUFF/2)-3);
+		len -= ((AVR8_MAX_BUFF/2)-3);
 	}
 
+	// Output the rest. Max. ((AVR8_MAX_BUFF/2)-3) characters are left.
+	uint8_t cSREG;
+	char    c;
 	uint8_t i = 0;
 	cSREG = SREG; /* store SREG value */
 	cli();	/* disable interrupts */
 
-
-	gdb_ctx->buff[i++] = 'O';	/* message to display in gdb console */
-	while ( msg  &&  *msg  &&  i < (AVR8_MAX_BUFF-4) )
+	gdb_ctx->buff[i++] = 'O';	/* Message to display in gdb console */
+	while ( len--  &&  i < (AVR8_MAX_BUFF-4) )
 	{
 		c = *msg++;
 		gdb_ctx->buff[i++] = nib2hex((c >> 4) & 0xf);
@@ -3070,8 +3094,8 @@ void debug_message2(const char* msg, const uint8_t append_nl)
 	/* Example packet we send:
 	 $O48656c6c6f2c20776f726c64210a#55 = Hello, world!\n
 	 */
-}  // debug_message2
-#endif	/* AVR8_STANDALONE_WATCH */
+}   // debug_message_len
+#endif	/* ! AVR8_STANDALONE_WATCH */
 
 
 

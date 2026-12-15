@@ -1,14 +1,14 @@
 # Watchpoints in avr8-stub
 
-avr8-stub can stop or record the program status when the value of a variable in RAM
-changes. There are three ways to use this feature:
+avr8-stub can stop or record the program status when the value of a variable in RAM changes.
+There are three ways to use this feature:
 
 | Mode | Set by | What happens on a hit |
 |---|---|---|
-| GDB watchpoint | GDB command `watch var` | Program stops, GDB shows the old and new value |
-| Local watchpoint, GDB connected | Program calls `debug_watch()` or `debug_watch_canary()` | Program stops in GDB (SIGTRAP) |
-| Stand-alone | Program calls `debug_watch()` or `debug_watch_canary()`, no GDB | Hit and backtrace are recorded, program continues |
-| (Disabled) | AVR8_LOCAL_WATCH_SUPPORT=0<br>No watchpoint handling on AVR side. GDB will probably fall back to software watchpoints, handled on GDB side: single stepping and memory check after each step. | Depends on GDB |
+| GDB watchpoint | GDB command `watch var` | Program stops, GDB shows the old and new value. |
+| Local watchpoint, GDB connected | Program calls `debug_watch()` or `debug_watch_canary()` | Program stops in GDB (SIGTRAP), no old/new information displayed, needs to be retrieved manually. |
+| Stand-alone | Program calls `debug_watch()` or `debug_watch_canary()`, no GDB | Hit and backtrace are recorded, program continues, can query details itself. |
+| (Disabled) | AVR8_LOCAL_WATCH_SUPPORT=0<br>No watchpoint handling on AVR side. GDB can fall back to software watchpoints (*set can-use-hw-watchpoints 0*), handled on GDB side: single stepping and memory check after each step. | Depends on GDB |
 
 ## How it works
 
