@@ -24,6 +24,7 @@ This is debugger for Arduino based on GNU Debugger (GDB). The debugger is implem
   + `debug_message()` does not truncate long message texts anymore.
   + Added `debug_message2()`: optional '\\n' and `debug_message_len()`.
   + Potential buffer overflow fixed (long incoming *$qSupported* message from GDB, depending on GDB version).
+  + Now the program stops immediately after a ^C from GDB (instead of waiting for the next character).
 
 **March 2022**
 + Added support for other UART than the default UART0 for Arduino Mega. (see AVR8_UART_NUMBER in avr8-stub.h).
