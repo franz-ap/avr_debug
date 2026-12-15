@@ -457,6 +457,25 @@ extern "C" {
 	#error Invalid AVR8_CANARY_STACK_MARGIN. Must be >= 0.
 #endif
 
+/**
+ * GDB mode with canary watchpoints (AVR8_CANARY_WATCH_IS_AVAIL) only:
+ * GDB command "monitor canary" to set, remove and query a canary watchpoint
+ * from GDB while the program is stopped:
+ *   monitor canary                   Show the area of the first canary watchpoint
+ *                                    and the damaged byte after a hit.
+ *   monitor canary on                Like debug_watch_canary(NULL, NULL).
+ *   monitor canary on <start> <end>  Like debug_watch_canary(start, end).
+ *                                    Numbers: decimal or hex with "0x".
+ *   monitor canary fixed [<start> <end>]  Like debug_watch_canary_fixed():
+ *                                    the limits do not follow heap and stack.
+ *   monitor canary off               Like debug_unwatch_canary().
+ * 1 - Compile the command (costs flash and 16 bytes RAM for the internal stack).
+ * 0 - Not compiled.
+ */
+#ifndef AVR8_MONITOR_CANARY
+	#define AVR8_MONITOR_CANARY  (1)
+#endif
+
 
 
 /**
