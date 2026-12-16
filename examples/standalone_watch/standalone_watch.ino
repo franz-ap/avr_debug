@@ -119,8 +119,9 @@ __attribute__((noinline)) void wildWrite (uint8_t count)
 {
   if (wildPtr && (count % 10) == 9)
   {
-    char buf[90];
-    snprintf (buf, sizeof(buf), "Performing 'stray' write of 0x%.2x into 0x%.4x now ...\n", (int)count, wildPtr);
+    char buf[50];
+    INFO_MSG ("Performing 'stray' write of ");
+    snprintf (buf, sizeof(buf), "0x%.2x into 0x%.4x now ...\n", (int)count, wildPtr);
     INFO_MSG (buf);
     *wildPtr = count;           // BUG: writes into the free RAM
   }
