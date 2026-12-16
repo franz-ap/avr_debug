@@ -643,8 +643,9 @@ struct gdb_watch
 	                                  /* i.e. address of the first byte of the area (start)  */
 	uint8_t  len;                     /* Standard watchpoint:                                */
 	                                  /*   Number of bytes watched: 1 .. AVR8_WATCH_MAXLEN   */
-	                                  /*   (bits 0..5, see GDB_WATCH_LEN(w)); bit 0x40 set: */
-	                                  /*   set by GDB (Z2), see GDB_WATCH_FROM_GDB           */
+	                                  /*   bits 0..5, see GDB_WATCH_LEN(w)                   */
+	                                  /*   bit 0x40 set: watchpoint was set by GDB (Z2),     */
+	                                  /*                 see GDB_WATCH_FROM_GDB              */
 	                                  /* Special, non-standard watchpoints:                  */
 	                                  /*   Highest bit 0x80 is set: GDB_IS_CANARY_SPC(w)     */
 	                                  /*   See avr8-stub.h: debug_watchpt_type_t             */
@@ -658,6 +659,7 @@ struct gdb_watch
 #endif
 	};
 };
+
 
 /* Standard watchpoints (bit 0x80 of len clear): bit 0x40 of len marks a watchpoint
  * set by GDB (packet Z2). Only for these, the stop reply contains "watch:<addr>;".
@@ -795,11 +797,11 @@ static uint8_t safe_pgm_read_byte(uint32_t rom_addr_b);
 #endif	/* ! AVR8_STANDALONE_WATCH */
 
 #if AVR8_LOC_WATCH_IS_AVAIL
-	static bool_t gdb_insert_watch(uint16_t addr, uint8_t len, uint8_t from_gdb);
+	static bool_t gdb_insert_watch(uint16_t addr, uint8_t len, bool_t from_gdb);
 	static bool_t gdb_remove_watch_addr(uint16_t addr);
 	static bool_t gdb_remove_watch_slot(uint8_t slot_idx);
 	static bool_t gdb_check_watches(void);
-#if ! AVR8_STANDALONE_WATCH
+#if AVR8_WATCH_IGN_GDB_MODIF  &&  (! AVR8_STANDALONE_WATCH)
 	static void gdb_refresh_watches(void);
 #endif
 #endif
@@ -809,14 +811,11 @@ static uint8_t safe_pgm_read_byte(uint32_t rom_addr_b);
 	static uint16_t gdb_canary_heap_end(void);
 #endif
 
-/* GDB command "monitor canary" compiled? (see AVR8_MONITOR_CANARY in avr8-stub.h) */
-#if AVR8_MONITOR_CANARY && AVR8_CANARY_WATCH_IS_AVAIL && ! AVR8_STANDALONE_WATCH
-	#define GDB_MONITOR_CANARY	(1)
-	static void gdb_monitor_canary(void);
-	static void gdb_mon_print(const char *text, uint16_t v1, uint16_t v2, uint16_t v3);
-	static char* gdb_mon_number(char *p, uint16_t *val);
-#else
-	#define GDB_MONITOR_CANARY	(0)
+/* GDB command "monitor canary" compiled? (see GDB_CMD_MONITOR_CANARY_IS_AVAIL in avr8-stub.h) */
+#if GDB_CMD_MONITOR_CANARY_IS_AVAIL
+	static void gdb_cmd_monitor_canary (void);
+	static void gdb_mon_print (const char *text, uint16_t v1, uint16_t v2, uint16_t v3);
+	static char* gdb_mon_number (char *p, uint16_t *val);
 #endif
 
 #if AVR8_STANDALONE_WATCH
@@ -997,7 +996,7 @@ static char* gdb_str_packetsz = "PacketSize=" STR_VAL(AVR8_MAX_BUFF_HEX);
 #endif
 /* Additional stack for the GDB command "monitor canary" (deeper calls from
    gdb_parse_packet() than the other packets). */
-#if GDB_MONITOR_CANARY
+#if GDB_CMD_MONITOR_CANARY_IS_AVAIL
 	#define GDB_MONITOR_STACK	(16)
 #else
 	#define GDB_MONITOR_STACK	(0)
@@ -1384,12 +1383,12 @@ static void handle_exception(void)
 			  break;
 			}*/
 
-#if AVR8_LOC_WATCH_IS_AVAIL
+#			if AVR8_LOC_WATCH_IS_AVAIL  &&  AVR8_WATCH_IGN_GDB_MODIF
 			/* The program resumes: changes made while it was stopped (set var,
 			   single step) must not be reported as watchpoint hits. */
 			if ( GDB_WATCH_ACTIVE() )
 				gdb_refresh_watches();
-#endif
+#			endif
 
 			if(gdb_ctx->singlestep_enabled || gdb_ctx->breakpoint_enabled || GDB_WATCH_ACTIVE())
 			{
@@ -1600,12 +1599,12 @@ static bool_t gdb_parse_packet(const uint8_t *buff)
 			wdt_enable(WDTO_15MS);
     		while(1) ;
 		}
-#if GDB_MONITOR_CANARY
+#		if GDB_CMD_MONITOR_CANARY_IS_AVAIL
 		else if(memcmp_PF(gdb_ctx->buff, (uintptr_t)PSTR("qRcmd,63616e617279"), 18) == 0) {
 			/* "monitor canary ..." */
-			gdb_monitor_canary();
+			gdb_cmd_monitor_canary();
 		}
-#endif
+#		endif
 		else {
 			gdb_send_reply("");  /* not supported */
 		}
@@ -1660,7 +1659,7 @@ void show_la_breaks(uint8_t typ)
  that a breakpoint entry is freed if it is not in flash and disabled (see remove_breakpoint).
 
  Note that breaks_cnt counts only the enabled breakpoints. So the disabled breakpoints, which are still
- in flash, are not counted (but we know that there cannoz be more than 4).
+ in flash, are not counted (but we know that there cannot be more than 4).
 
  In a first run over the list of breakpoints, we check whether there are too many enabled breakpoints.
  If this is the case, we will not write enabled breakpoints to flash, because the target won't start
@@ -1759,7 +1758,7 @@ static void gdb_insert_remove_breakpoint(const uint8_t *buff)
 			break;
 		}
 		if (buff[0] == 'Z') {
-			if ( (sz <= AVR8_WATCH_MAXLEN) && gdb_insert_watch((uint16_t)rom_addr_b, (uint8_t)sz, 1) )
+			if ( (sz <= AVR8_WATCH_MAXLEN)  &&  gdb_insert_watch((uint16_t)rom_addr_b, (uint8_t)sz, TRUE) )
 				gdb_send_reply("OK");
 			else
 				gdb_send_reply("E51");	/* Unable to set watchpoint */
@@ -1792,16 +1791,16 @@ static void gdb_insert_remove_breakpoint(const uint8_t *buff)
  *
  * @param addr  RAM address of the watched memory (without GDB's 0x800000 offset).
  * @param len   Number of bytes to watch; 1 to AVR8_WATCH_MAXLEN.
- * @param from_gdb  1: set by GDB (packet Z2); hits are reported with "watch:<addr>;".
- *                  0: set by the program (debug_watch()); hits are reported as plain
- *                     SIGTRAP, because GDB does not know this watchpoint.
+ * @param from_gdb  TRUE:  set by GDB (packet Z2); hits are reported with "watch:<addr>;".
+ *                  FALSE: set by the program (debug_watch()); hits are reported as plain
+ *                         SIGTRAP, because GDB does not know this watchpoint.
  *                  If a watchpoint on the same address exists, the last caller wins.
  * @return      Watchpoint ID > 0 if the watchpoint was set (or an existing watchpoint
  *                on the same address was updated);
  *              0 if no free watchpoint slot is available or the parameters are invalid.
  */
 __attribute__((optimize("-Os")))
-static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len, uint8_t from_gdb)
+static uint8_t gdb_insert_watch (uint16_t addr, uint8_t len, bool_t from_gdb)
 {
 	uint8_t i;
 	uint8_t watchpt_id = 0;
@@ -1950,7 +1949,8 @@ static bool_t gdb_check_watches (void)
 }  // gdb_check_watches
 
 
-#if ! AVR8_STANDALONE_WATCH
+
+#if AVR8_WATCH_IGN_GDB_MODIF  &&  (! AVR8_STANDALONE_WATCH)
 /**
  * GDB mode: take the current memory contents as the new reference values of all
  * standard watchpoints. Called by handle_exception() right before the program
@@ -2904,9 +2904,9 @@ ISR(AVR8_SWINT_VECT, ISR_BLOCK ISR_NAKED )
 				/* need to send state as we already read the command */
 				gdb_send_state(GDB_SIGINT);
 				/* Stop right here and communicate with GDB - like the trap path below.
-				 * Formerly we only disabled the sw interrupt and left the rest to the
-				 * UART ISR; but the 0x03 is already read, so the UART ISR ran only at
-				 * GDB's next char and the program kept running in between (wrong PC,
+				 * Formerly we only disabled the sw interrupt using gdb_disable_swinterrupt() and
+				 * left the rest to the UART ISR; but the 0x03 is already read, so the UART ISR
+				 * ran only at GDB's next char and the program kept running in between (wrong PC,
 				 * debug_message() packets GDB had to discard). */
 				handle_exception();
 				goto out;
@@ -3450,6 +3450,7 @@ static uint8_t debug_watch_special_int (void* p_start, void* p_end, bool_t auto_
 uint8_t debug_watch_canary (void* p_start, void* p_end)
 {
 #if AVR8_CANARY_WATCH_IS_AVAIL
+	/* This call below MUST match the one in gdb_cmd_monitor_canary() except for the last parameter! */
 	return debug_watch_special_int (p_start, p_end, TRUE, TRUE, dbg_wpty_canary_auto, 0);
 #else
 	(void)p_start;
@@ -3496,6 +3497,7 @@ uint8_t debug_watch_canary (void* p_start, void* p_end)
 uint8_t debug_watch_canary_fixed (void* p_start, void* p_end)
 {
 #if AVR8_CANARY_WATCH_IS_AVAIL
+	/* This call below MUST match the one in gdb_cmd_monitor_canary() except for the last parameter! */
 	return debug_watch_special_int (p_start, p_end, FALSE, TRUE, dbg_wpty_canary_fixed, 0);
 #else
 	(void)p_start;
@@ -3652,7 +3654,7 @@ uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi)
 
 
 
-#if GDB_MONITOR_CANARY
+#if GDB_CMD_MONITOR_CANARY_IS_AVAIL
 /**
  * GDB command "monitor canary": send one line of text to the GDB console
  * (O packet). Built directly in gdb_ctx->buff; the text is read from flash,
@@ -3662,9 +3664,9 @@ uint8_t debug_canary_status (uint8_t watchpt_id, uint16_t* p_lo, uint16_t* p_hi)
  *              Max. about 40 characters after expansion (AVR8_MAX_BUFF 96).
  *              Each '%' is replaced by the next number as "0x" + 4 hex digits,
  *              each '#' by the next number as "0x" + 2 hex digits (low byte).
- * @param v1    Number for the first '%' or '#'.
+ * @param v1    Number for the first  '%' or '#'.
  * @param v2    Number for the second '%' or '#'.
- * @param v3    Number for the third '%' or '#'.
+ * @param v3    Number for the third  '%' or '#'.
  */
 static void gdb_mon_print (const char *text, uint16_t v1, uint16_t v2, uint16_t v3)
 {
@@ -3742,7 +3744,7 @@ static char* gdb_mon_number (char *p, uint16_t *val)
 
 /**
  * Handle the GDB command "monitor canary ..." (packet qRcmd,<hex text>) while
- * the program is stopped. See AVR8_MONITOR_CANARY in avr8-stub.h.
+ * the program is stopped. See GDB_CMD_MONITOR_CANARY_IS_AVAIL in avr8-stub.h.
  *   monitor canary                   status of the first canary watchpoint
  *   monitor canary on [start end]    set a canary watchpoint (auto follow,
  *                                    like debug_watch_canary())
@@ -3753,7 +3755,7 @@ static char* gdb_mon_number (char *p, uint16_t *val)
  * The command text is taken from gdb_ctx->buff (the received packet).
  * No parameters.
  */
-static void gdb_monitor_canary (void)
+static void gdb_cmd_monitor_canary (void)
 {
 	char    *cmd = (char*)gdb_ctx->buff;
 	uint8_t *src = gdb_ctx->buff + 6;	/* hex text behind "qRcmd," */
@@ -3803,6 +3805,8 @@ static void gdb_monitor_canary (void)
 			end   = (void*)(uintptr_t)hi;
 		}
 		/* The program is stopped: its stack pointer is gdb_ctx->sp, not SP */
+		/* This call below MUST match the ones in debug_watch_canary() and
+		 * debug_watch_canary_fixed() except for the last parameter!        */
 		if (!debug_watch_special_int (start, end, !fixed, TRUE,
 		                              fixed ? dbg_wpty_canary_fixed : dbg_wpty_canary_auto, gdb_ctx->sp)) {
 			gdb_mon_print(PSTR("canary not set (empty area/no slot)"), 0, 0, 0);
@@ -3833,8 +3837,8 @@ usage:
 	gdb_mon_print(PSTR("use: canary [on|fixed [start end] | off]"), 0, 0, 0);
 done:
 	gdb_send_reply("OK");
-}  // gdb_monitor_canary
-#endif	/* GDB_MONITOR_CANARY */
+}  // gdb_cmd_monitor_canary
+#endif	/* GDB_CMD_MONITOR_CANARY_IS_AVAIL */
 #endif	/* AVR8_LOCAL_WATCH_SUPPORT >= 2 */
 
 

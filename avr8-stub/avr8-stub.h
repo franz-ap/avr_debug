@@ -408,6 +408,58 @@ extern "C" {
 	#define AVR8_CANARY_WATCH_IS_AVAIL  (0)   /* Do not change. */
 #endif
 
+
+/**
+ * Detailed watchpoint hitcount available?
+ * Compiles debug_watch_hit_count() and debug_clear_watch_hit_counts().
+ * Costs AVR8_MAX_WATCHES bytes of RAM.
+ */
+#if (AVR8_LOCAL_WATCH_SUPPORT >= 4)  &&  AVR8_LOC_WATCH_IS_AVAIL
+#  define AVR8_DET_WP_HITCNT_IS_AVAIL  (1)   /* Do not change. */
+   // TODO
+   int  debug_watch_hit_count (uint8_t slot_index_or_wp_id);
+   void debug_watch_clear_hit_counts (void);
+#else
+#  define AVR8_DET_WP_HITCNT_IS_AVAIL  (0)   /* Do not change. */
+#endif
+
+
+/**
+ * GDB command "monitor canary" to set, remove and query a canary watchpoint
+ * from GDB while the program is stopped:
+ *   monitor canary                   Show the area of the first canary watchpoint
+ *                                    and the damaged byte after a hit.
+ *   monitor canary on                Like debug_watch_canary(NULL, NULL).
+ *   monitor canary on <start> <end>  Like debug_watch_canary(start, end).
+ *                                    Numbers: decimal or hex with "0x".
+ *   monitor canary fixed [<start> <end>]  Like debug_watch_canary_fixed():
+ *                                    the limits do not follow heap and stack.
+ *   monitor canary off               Like debug_unwatch_canary().
+ * This additional GDB command will be provided / compiled, if you configure
+ *   AVR8_LOCAL_WATCH_SUPPORT level >= 5 and
+ *   GDB mode instead of stand-alone mode.
+ * Costs flash and 16 bytes RAM for the internal stack.
+ */
+#if (AVR8_LOCAL_WATCH_SUPPORT >= 5)  &&  AVR8_LOC_WATCH_IS_AVAIL  &&  (! AVR8_STANDALONE_WATCH)
+	#define GDB_CMD_MONITOR_CANARY_IS_AVAIL  (1)   /* Do not change. */
+#else
+	#define GDB_CMD_MONITOR_CANARY_IS_AVAIL  (0)   /* Do not change. */
+#endif
+
+
+/**
+ * Probably you do not want to be notified about
+ *  + data modifications, that you made yourself, in GDB (e.g.: "p vari=new_value") or
+ *  + changes, that happened right before your eyes while single-stepping.
+ * 1 - Ignore these changes.
+ * 0 - Report them, just like any other.
+ */
+#ifndef AVR8_WATCH_IGN_GDB_MODIF
+	#define AVR8_WATCH_IGN_GDB_MODIF  (1)
+#endif
+
+
+
 /**
  * Canary watchpoint: value used to fill the watched area.
  * Avoid 0x00 and 0xFF - these are the values most often written by bugs.
@@ -427,8 +479,11 @@ extern "C" {
  * 0 - Check the whole area every time: PC and backtrace are exact, but the
  *     program runs extremely slowly (thousands of CPU cycles per instruction).
  *     Can be useful, if the problem occurs early in the program run.
- * Note about >0: If the approximate address of the problem code is not enough
- *     but 0 would make you wait too long, you could use these two steps:
+ * Notes about >0:
+ *  + Smaller values make your program run faster  (well, less slow),
+ *    but the accuracy of the backtrace decreases.
+ *  + If the approximate address of the problem code is not enough
+ *    but 0 would make you wait too long, you could use these two steps:
  *     a) AVR8_CANARY_CHUNK e.g. 64 ... finds the exact address and value, but
  *                                      PC is a little bit wrong.
  *     b) Then set a 1-byte watchpoint to the address found in a) to get the
@@ -455,25 +510,6 @@ extern "C" {
 #endif
 #if AVR8_CANARY_STACK_MARGIN < 0
 	#error Invalid AVR8_CANARY_STACK_MARGIN. Must be >= 0.
-#endif
-
-/**
- * GDB mode with canary watchpoints (AVR8_CANARY_WATCH_IS_AVAIL) only:
- * GDB command "monitor canary" to set, remove and query a canary watchpoint
- * from GDB while the program is stopped:
- *   monitor canary                   Show the area of the first canary watchpoint
- *                                    and the damaged byte after a hit.
- *   monitor canary on                Like debug_watch_canary(NULL, NULL).
- *   monitor canary on <start> <end>  Like debug_watch_canary(start, end).
- *                                    Numbers: decimal or hex with "0x".
- *   monitor canary fixed [<start> <end>]  Like debug_watch_canary_fixed():
- *                                    the limits do not follow heap and stack.
- *   monitor canary off               Like debug_unwatch_canary().
- * 1 - Compile the command (costs flash and 16 bytes RAM for the internal stack).
- * 0 - Not compiled.
- */
-#ifndef AVR8_MONITOR_CANARY
-	#define AVR8_MONITOR_CANARY  (1)
 #endif
 
 

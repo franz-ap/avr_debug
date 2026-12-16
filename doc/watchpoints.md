@@ -107,20 +107,21 @@ But simavr has its own gdb mode anyway. So, you do not need avr_debug there.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `AVR8_LOCAL_WATCH_SUPPORT` | 0 | Local watchpoint handling's "main switch":<br>`0:` Local watchpoint handling disabled. Exactly like the pre-November-2026 version of avr8_stub. Saves flash space. GDB needs to handle watchpoints itself ("software watchpoints") and might refuse to set watchpoints unless you *"set can-use-hw-watchpoints 0"* before. Details: [Debugging with GDB](https://sourceware.org/gdb/current/onlinedocs/gdb#Set-Watchpoints)<br>`1:` Local watchpoint handling enabled. Only GDB can use these watchpoints and will take them as "Hardware watchpoints". Saves some flash space (compared to `2` and `3`).<br>`2:` Local watchpoint handling enabled, also compiles `debug_watch()` / `debug_unwatch()`. Application can add/remove watchpoints.<br>`3:` Like `2`, plus [Canary watchpoints](https://en.wikipedia.org/wiki/Buffer_overflow_protection#Canaries) enabled. Compiles `debug_watch_canary()` / `debug_unwatch_canary()` / `debug_canary_status()` in addition. A stray write into a large free RAM area (e.g. between heap and stack) is reported like a watchpoint hit. |
+| `AVR8_LOCAL_WATCH_SUPPORT` | 0 | Local watchpoint handling's "main switch":<br>`0:` Local watchpoint handling disabled. Exactly like the pre-November-2026 version of avr8_stub. Saves flash space. GDB needs to handle watchpoints itself ("software watchpoints") and might refuse to set watchpoints unless you *"set can-use-hw-watchpoints 0"* before. Details: [Debugging with GDB](https://sourceware.org/gdb/current/onlinedocs/gdb#Set-Watchpoints)<br>`1:` Local watchpoint handling enabled. Only GDB can use these watchpoints and will take them as "Hardware watchpoints". Saves some flash space (compared to `2` and `3`).<br>`2:` Local watchpoint handling enabled, also compiles `debug_watch()` / `debug_unwatch()`. Application can add/remove watchpoints.<br>`3:` Like `2`, plus [Canary watchpoints](https://en.wikipedia.org/wiki/Buffer_overflow_protection#Canaries) enabled. Compiles `debug_watch_canary()` / `debug_unwatch_canary()` / `debug_canary_status()` in addition. A stray write into a large free RAM area (e.g. between heap and stack) is reported like a watchpoint hit.<br>`4:` Like `3`, provides detaild watchpoint hit count in addition: `debug_watch_hit_count()`, `debug_watch_clear_hit_counts()`<br>`5:` Like `4`, plus a new command in GDB: *monitor canary*. Costs flash and 16 bytes RAM for the internal stack. |
 | `AVR8_MAX_WATCHES` | 2 | Number of watchpoints that can be active at the same time. `0` removes the watchpoint support completely. |
 | `AVR8_WATCH_MAXLEN` | 4 | Maximum size of one watched variable / memory area in bytes. |
-| `AVR8_STANDALONE_WATCH` | 0 | `1:` Enables the stand-alone mode (see below). |
+| `AVR8_STANDALONE_WATCH` | 0 | `0:` GDB mode<br>`1:` Enables the stand-alone mode (see below). |
 | `AVR8_BACKTRACE_DEPTH` | 8 | Stand-alone mode: maximum number of backtrace entries to be recorded. |
 | `AVR8_ISR_WINDOW` | 0 | `1:` In GDB mode with RAM breakpoints: let the program's interrupt handlers run while breakpoints/watchpoints are set, see *"cons of RAM breakpoints"* in *doc/avr_debug.pdf* and *"Interrupts of the program"* below. Always on in stand-alone mode.<br>`0:` Default. Keep the behavior of the pre-November-2026 version of avr8_stub. |
 | `AVR8_ISR_WINDOW_STACK` | 64 | If `AVR8_ISR_WINDOW 1`: extra bytes of the stub's internal stack for these interrupt handlers. |
 | `AVR8_STUB_SANITY_CHECK` | 0 | `1:` Compiles also `test_check_stack_usage()`. Recommended, if you tweak `AVR8_ISR_WINDOW_STACK` and/or `GDB_STACKSIZE`. |
 | `AVR8_CANARY_VALUE` | 0xA5 | Value the canary area is filled with. |
-| `AVR8_CANARY_CHUNK` | 64 | Bytes of the canary area checked per instruction. `0` = whole area every time (finds exact PC, but very slow). |
+| `AVR8_CANARY_CHUNK` | 64 | Bytes of the canary area checked per instruction.<br>`0:` whole area every time (finds exact PC, but very slow). |
 | `AVR8_CANARY_STACK_MARGIN` | 16 | Bytes below the lowest stack pointer seen which are not checked. |
+| `AVR8_WATCH_IGN_GDB_MODIF` | 1 | Probably you do not want to be notified about data modifications, that you made yourself, in GDB (e.g.: *p vari=new_value*) or changes, that happened right before your eyes while single-stepping.<br>`1:` Ignore these changes.<br>`0:` Report them, just like any other. |
 
-All options use `#ifndef`, so they can also be set as compiler flags
-(`-DAVR8_STANDALONE_WATCH=1`).
+
+All options use `#ifndef`, so they can also be set as compiler flags: `-DAVR8_STANDALONE_WATCH=1` ...
 
 **Arduino IDE:** the library's `avr8-stub.c` is compiled separately from the
 sketch. A `#define` in the sketch does **not** change the library. Edit
@@ -314,6 +315,7 @@ bytes per instruction, round robin. Consequences:
 Set `AVR8_CANARY_CHUNK 0` to check the whole area every time. Then `pc` and
 backtrace are exact, but the program becomes extremely slow.
 
+
 ### Limitations
 
 * A stray write of exactly `AVR8_CANARY_VALUE` is not detected.
@@ -331,8 +333,27 @@ backtrace are exact, but the program becomes extremely slow.
   refills the topmost 128 bytes with interrupts disabled, because interrupt
   handlers may have used that part of the stack meanwhile.
 * Writes into variables (`.data`, `.bss`) or into heap blocks are not covered:
-  only the free RAM is watched. Use normal watchpoints for those.
+  only the free RAM is watched by `debug_watch_canary()`.
+  Use normal watchpoints or `debug_watch_canary_fixed()` for those.
 
+
+### New GDB command: monitor canary
+
+A new command is available in GDB (if enabled via `AVR8_LOCAL_WATCH_SUPPORT`):
+
+```
+monitor canary
+monitor canary on
+monitor canary on <start> <end>
+monitor canary fixed [<start> <end>]
+monitor canary off
+```
+
+* *monitor canary* ... Shows the area of the first canary watchpoint and the damaged byte after a hit.
+* *monitor canary on* ... Like `debug_watch_canary (NULL, NULL)`.
+* *monitor canary on \<start\> \<end\>* ... Like `debug_watch_canary (start, end)`. Numbers: decimal or hex with "0x" prefix.
+* *monitor canary fixed [\<start\> \<end\>]* ... Like `debug_watch_canary_fixed()`: The limits do not follow heap and stack, no "safety net". Be careful.
+* *monitor canary off* ... Like `debug_unwatch_canary()`.
 
 
 ## Stack and heap growth watchpoints
@@ -685,3 +706,113 @@ demo 0, uptime: 3 s: setName (Anna)
 ...
 ```
 
+
+
+**GDB sample session**
+
+Some important compiler flags for the following output:
+   `-D__DEBUG__`
+   `-DAVR8_LOCAL_WATCH_SUPPORT=5` ... We want canary watchpoints and also the new *monitor canary* command.
+   `-DAVR8_DEMO_NO_SELF_WATCH` ... We do not want the demo program to set watchpoints. We will do that ourselves, in GDB.
+   `-DAVR8_ISR_WINDOW=1` ... `millis()` will work despite breakpoints or watchpoints and uptime will be displayed non-zero.
+
+```
+Reading symbols from standalone_debugdemo_af...
+Remote debugging using /dev/ttyUSB0
+setup ()
+    at avr_debug/examples/standalone_watch/standalone_watch.ino:237
+237	      debug_message ("avr8-stub watchpoint example");
+(gdb) break loop
+Breakpoint 1 at 0x2710: file avr_debug/examples/standalone_watch/standalone_watch.ino, line 350.
+(gdb) continue
+Continuing.
+avr8-stub watchpoint example
+============================
+Local (simulated) hardware watchpoints and canary watchpoints are available.
+setName (Init)
+Canary watchpoint(area) with ID 161, range: 0x04e1 .. 0x0898, added successfully.
+(Temporary) Canary watchpoint removed successfully.
+
+Breakpoint 1, loop () at avr_debug/examples/standalone_watch/standalone_watch.ino:350
+350	  nextUser (user++);                    // Every 4th call corrupts settings.mode.
+(gdb) clear
+Deleted breakpoint 1
+(gdb) watch settings.mode
+Hardware watchpoint 2: settings.mode
+(gdb) continue
+Continuing.
+demo 0, uptime: 0 s: setName (Anna)
+demo 1, uptime: 2 s: setName (Bob)
+demo 2, uptime: 3 s: setName (Kimberly)
+
+Hardware watchpoint 2: settings.mode
+
+Old value = 3 '\003'
+New value = 0 '\000'
+0x00003806 in strcpy ()
+(gdb) backtrace
+#0  0x00003806 in strcpy ()
+#1  0x00002542 in setName (newName=0x800350 "Kimberly")
+    at avr_debug/examples/standalone_watch/standalone_watch.ino:99
+#2  0x000026ee in nextUser (index=<optimized out>)
+    at avr_debug/examples/standalone_watch/standalone_watch.ino:109
+#3  0x00002720 in loop () at avr_debug/examples/standalone_watch/standalone_watch.ino:350
+#4  0x00002a1e in main () at /home/apple_surf/arduino-1.8.10/hardware/arduino/avr/cores/arduino/main.cpp:46
+(gdb) monitor canary on
+canary 0x04e1 .. 0x089d (0x03bc bytes)
+byte at end 0x089d = 0x49 (canary 0xa5)
+(gdb) continue
+Continuing.
+demo 3, uptime: 8 s: setName (Max)
+demo 4, uptime: 12 s: setName (Anna)
+demo 5, uptime: 16 s: setName (Bob)
+malloc (50) ... ok
+demo 6, uptime: 20 s: setName (Kimberly)
+demo 7, uptime: 25 s: setName (Max)
+demo 8, uptime: 29 s: setName (Anna)
+Performing 'stray' write of 0x09 into 0x06bd now ...
+
+Program received signal SIGTRAP, Trace/breakpoint trap.
+0x00002514 in wildWrite (count=9 '\t') at avr_debug/examples/standalone_watch/standalone_watch.ino:125
+125	    *wildPtr = count;           // BUG: writes into the free RAM
+(gdb) monitor canary
+canary 0x05e1 .. 0x06bd (0x00dc bytes)
+byte at end 0x06bd = 0x09 (canary 0xa5)
+(gdb) continue
+Continuing.
+demo 9, uptime: 34 s: setName (Bob)
+demo 10, uptime: 38 s: setName (Kimberly)
+...
+demo 18, uptime: 71 s: setName (Kimberly)
+Performing 'stray' write of 0x13 into 0x06bd now ...
+demo 19, uptime: 75 s: setName (Max)
+malloc (50) ... ok
+demo 20, uptime: 80 s: setName (Anna)
+demo 21, uptime: 84 s: setName (Bob)
+^C
+Program received signal SIGINT, Interrupt.
+0x00000f8c in delay (ms=415) at hardware/arduino/avr/cores/arduino/wiring.c:114
+114				start += 1000;
+(gdb) monitor canary off
+canary off
+(gdb) monitor canary on
+canary 0x057d .. 0x08de (0x0361 bytes)
+byte at end 0x08de = 0x38 (canary 0xa5)
+(gdb) continue
+Continuing.
+demo 22, uptime: 88 s: setName (Kimberly)
+demo 23, uptime: 92 s: setName (Max)
+...
+demo 28, uptime: 115 s: setName (Anna)
+Performing 'stray' write of 0x1d into 0x06bd now ...
+
+Program received signal SIGTRAP, Trace/breakpoint trap.
+0x00002514 in wildWrite (count=29 '\035') at avr_debug/examples/standalone_watch/standalone_watch.ino:125
+125	    *wildPtr = count;           // BUG: writes into the free RAM
+(gdb)
+```
+
+Notes:
+* Here, in GDB mode, the demo program did not repair the damaged byte in `settings.mode`. So, the second corruption in demo line 6 was not reported: 0 was overwritten with 0.
+* In GDB mode, canary watchpoints report writes to the same address only once: in demo line 8, but not in demo line 19. Intentionally, to avoid 'noise'. The upper limit of the watched area gets reduced to one byte below the damage.
+* To 'arm' the canary watchpoint for the whole area again, you can turn it off and back on, using *monitor canary off* and then *monitor canary on*. Then demo line 28 shows another SIGTRAP when `wildPtr` strikes again.

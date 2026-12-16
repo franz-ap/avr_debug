@@ -118,7 +118,12 @@ __attribute__((noinline)) void nextUser (uint8_t index)
 __attribute__((noinline)) void wildWrite (uint8_t count)
 {
   if (wildPtr && (count % 10) == 9)
-    *wildPtr = count;                // BUG: writes into the free RAM
+  {
+    char buf[90];
+    snprintf (buf, sizeof(buf), "Performing 'stray' write of 0x%.2x into 0x%.4x now ...\n", (int)count, wildPtr);
+    INFO_MSG (buf);
+    *wildPtr = count;           // BUG: writes into the free RAM
+  }
 } // wildWrite
 #endif
 
@@ -275,49 +280,60 @@ void setup (void)
     INFO_MSG ("debug_watch(mode) FAILED - check configuration\n");
 # endif
 
-# if (AVR8_CANARY_WATCH_IS_AVAIL)  &&  (!defined (AVR8_DEMO_NO_SELF_WATCH))
-  // Fill the free RAM between heap end and stack with canary values and watch it.
-  uint16_t lo, hi;
-  uint8_t  watchpt_id_canary = 0;       // Watchpoint ID of the canary watchpoint
-  watchpt_id_canary = debug_watch_canary (NULL, NULL);
-  if (watchpt_id_canary && debug_canary_status (0, &lo, &hi))
-  {
-    wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // Somewhere in the middle
-    char buf[50];
-    INFO_MSG ("Canary watchpoint(area) with ID ");
-    snprintf (buf, sizeof(buf), "%d, range: 0x%.4x .. 0x%.4x, ", watchpt_id_canary, lo, hi-1);
-    INFO_MSG (buf);
-    INFO_MSG ("added successfully.\n");
-  }
-  else
-    INFO_MSG ("debug_watch_canary() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
-# if AVR8_HEAP_STACK_DEMO
-  // Report heap growth:
-  uint8_t  watchpt_id_heap = 0;       // Watchpoint ID of the heap growth watchpoint.
-  if (watchpt_id_heap = debug_watch_heap_growth ())
-  {
-    char buf[100];
-    snprintf (buf, sizeof(buf), "Heap growth watchpoint with ID %d added successfully.\n", watchpt_id_heap);
-    INFO_MSG (buf);
-  }
-  else
-    INFO_MSG ("debug_watch_heap_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
-
-  // Report stack growth:
-  uint8_t  watchpt_id_stack = 0;       // Watchpoint ID of the stack growth watchpoint.
-  if (watchpt_id_stack = debug_watch_stack_growth ())
-  {
-    char buf[100];
-    snprintf (buf, sizeof(buf), "Stack growth watchpoint with ID %d added successfully.\n", watchpt_id_stack);
-    INFO_MSG (buf);
-  }
-  else
-    INFO_MSG ("debug_watch_stack_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
-# endif  // AVR8_HEAP_STACK_DEMO
-# else
+# if (AVR8_CANARY_WATCH_IS_AVAIL)
+#   if (!defined (AVR8_DEMO_NO_SELF_WATCH))  ||  (! AVR8_STANDALONE_WATCH)
+                                                 // GDB mode: We need a canary for the limit calculation.
+      // Fill the free RAM between heap end and stack with canary values and watch it.
+      uint16_t lo, hi;
+      uint8_t  watchpt_id_canary = 0;       // Watchpoint ID of the canary watchpoint
+      watchpt_id_canary = debug_watch_canary (NULL, NULL);
+      if (watchpt_id_canary && debug_canary_status (0, &lo, &hi))
+      {
+        wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // Somewhere in the middle
+        char buf[50];
+        INFO_MSG ("Canary watchpoint(area) with ID ");
+        snprintf (buf, sizeof(buf), "%d, range: 0x%.4x .. 0x%.4x, ", watchpt_id_canary, lo, hi-1);
+        INFO_MSG (buf);
+        INFO_MSG ("added successfully.\n");
+#       ifdef AVR8_DEMO_NO_SELF_WATCH
+        // No self-watching requested, but we needed the canary watchpoint for the wild pointer / area calculation.
+        // Remove it again now.
+        if (debug_unwatch_id (watchpt_id_canary))
+          INFO_MSG ("(Temporary) Canary watchpoint removed successfully.\n");
+        else
+          INFO_MSG ("FAILED to remove temporary Canary watchpoint!\n");
+#       endif
+      }
+      else
+        INFO_MSG ("debug_watch_canary() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
+#   endif   // (!defined (AVR8_DEMO_NO_SELF_WATCH))  ||  (! AVR8_STANDALONE_WATCH)
 #   if AVR8_HEAP_STACK_DEMO
-#     warning Info: Not setting heap/stack growth watchpoints for AVR8_HEAP_STACK_DEMO, because you defined AVR8_DEMO_NO_SELF_WATCH. You may want to do that yourself, in GDB.
-#   endif
+#     ifdef AVR8_DEMO_NO_SELF_WATCH
+#       warning Info: Not setting heap/stack growth watchpoints for AVR8_HEAP_STACK_DEMO, because you defined AVR8_DEMO_NO_SELF_WATCH. You may want to do that yourself, in GDB.
+#     else
+        // Report heap growth:
+        uint8_t  watchpt_id_heap = 0;       // Watchpoint ID of the heap growth watchpoint.
+        if (watchpt_id_heap = debug_watch_heap_growth ())
+        {
+          char buf[100];
+          snprintf (buf, sizeof(buf), "Heap growth watchpoint with ID %d added successfully.\n", watchpt_id_heap);
+          INFO_MSG (buf);
+        }
+        else
+          INFO_MSG ("debug_watch_heap_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
+
+        // Report stack growth:
+        uint8_t  watchpt_id_stack = 0;       // Watchpoint ID of the stack growth watchpoint.
+        if (watchpt_id_stack = debug_watch_stack_growth ())
+        {
+          char buf[100];
+          snprintf (buf, sizeof(buf), "Stack growth watchpoint with ID %d added successfully.\n", watchpt_id_stack);
+          INFO_MSG (buf);
+        }
+        else
+          INFO_MSG ("debug_watch_stack_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
+#     endif
+#   endif  // AVR8_HEAP_STACK_DEMO
 # endif  // AVR8_CANARY_WATCH_IS_AVAIL
 } // setup
 
