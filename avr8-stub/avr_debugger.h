@@ -33,6 +33,12 @@ extern "C" {
     DBG_EXEC(debug_message(x)); \
     }
 
+#define dbg_start()      { \
+    DBG_EXEC(debug_init()); \
+    DBG_EXEC(sei()); \
+    DBG_EXEC(breakpoint()); \
+    }
+
 
 /* Convenience function: Set a write watchpoint on a variable, same as "watch var" in GDB.
  * var - the variable (lvalue) to watch; its address and size are passed
@@ -62,11 +68,35 @@ extern "C" {
 #endif
 
 
-#define dbg_start()      { \
-    DBG_EXEC(debug_init()); \
-    DBG_EXEC(sei()); \
-    DBG_EXEC(breakpoint()); \
-    }
+/* More convenience functions.
+ * See avr8-stub.h for details:
+ * Each dbg_xxx function here has its debug_xxx counterpart there.
+ */
+#define dbg_message2(a,b)              DBG_EXEC(debug_message2(a,b))
+#define dbg_message_len(a,b,c)         DBG_EXEC(debug_message_len(a,b,c))
+
+#if defined(__DEBUG__)
+#  define dbg_unwatch_id(a)            debug_unwatch_id(a)
+#  define dbg_watch_canary(a,b)        debug_watch_canary(a,b)
+#  define dbg_watch_canary_fixed(a,b)  debug_watch_canary_fixed(a,b)
+#  define dbg_watch_heap_growth()      debug_watch_heap_growth()
+#  define dbg_watch_stack_growth()     debug_watch_stack_growth()
+#  define dbg_unwatch_canary()         debug_unwatch_canary()
+#  define dbg_canary_status(a,b,c)     debug_canary_status(a,b,c)
+#  define dbg_watch_get_hit(a)         debug_watch_get_hit(a)
+#  define dbg_test_check_stack_usage() debug_test_check_stack_usage()
+#else
+#  define dbg_unwatch_id(a)            0
+#  define dbg_watch_canary(a,b)        0
+#  define dbg_watch_canary_fixed(a,b)  0
+#  define dbg_watch_heap_growth()      0
+#  define dbg_watch_stack_growth()     0
+#  define dbg_unwatch_canary()         0
+#  define dbg_canary_status(a,b,c)     0
+#  define dbg_watch_get_hit(a)         0
+#  define dbg_test_check_stack_usage() 255
+#endif
+
 
 #ifdef __cplusplus
 }

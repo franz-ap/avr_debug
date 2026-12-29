@@ -847,7 +847,7 @@ uint8_t debug_watch_get_hit(debug_watch_hit_t* hit);
 
 #if (AVR8_STUB_SANITY_CHECK > 0)
 /* Helper for tests... Returns how many bytes are NOT used from given stack buffer. */
-uint8_t test_check_stack_usage(void);
+uint8_t debug_test_check_stack_usage(void);
 #endif
 
 

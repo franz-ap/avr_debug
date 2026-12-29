@@ -840,7 +840,7 @@ static inline void quickcheck (void);
 /* Helpers for determining required size of our stack and for printing to console */
 #if defined(AVR8_STUB_DEBUG)  ||  (AVR8_STUB_SANITY_CHECK > 0)
 #define		GDB_STACK_CANARY	(0xBA)
-uint8_t test_check_stack_usage(void);
+uint8_t debug_test_check_stack_usage(void);
 static void wfill_stack_canary(uint8_t* buff, uint16_t size);
 static uint8_t wcheck_stack_usage(uint8_t* buff, uint16_t size );	/* Returns how many bytes are NOT used from given buffer */
 /* Helper for writing debug message to console when debugging this debugger */
@@ -1457,7 +1457,7 @@ static bool_t gdb_parse_packet(const uint8_t *buff)
 #endif
 
 #ifdef AVR8_STUB_DEBUG
-	G_StackUnused = test_check_stack_usage();
+	G_StackUnused = debug_test_check_stack_usage();
 #endif
 
 	switch (*buff) {
@@ -4514,7 +4514,7 @@ static void optiboot_page_write(optiboot_addr_t address)
   BUT it may happen that the canary value is written to stack as normal data and in such case the function
   will report incorrect values. The best way is to see the "stack" variable in Expressions window and see
   how many bytes from the beginning contain canary value. */
-uint8_t test_check_stack_usage(void)
+uint8_t debug_test_check_stack_usage(void)
 {
 	return wcheck_stack_usage((uint8_t*)stack, GDB_STACKSIZE);
 }

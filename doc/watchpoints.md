@@ -114,7 +114,7 @@ But simavr has its own gdb mode anyway. So, you do not need avr_debug there.
 | `AVR8_BACKTRACE_DEPTH` | 8 | Stand-alone mode: maximum number of backtrace entries to be recorded. |
 | `AVR8_ISR_WINDOW` | 0 | `1:` In GDB mode with RAM breakpoints: let the program's interrupt handlers run while breakpoints/watchpoints are set, see *"cons of RAM breakpoints"* in *doc/avr_debug.pdf* and *"Interrupts of the program"* below. Always on in stand-alone mode.<br>`0:` Default. Keep the behavior of the pre-November-2026 version of avr8_stub. |
 | `AVR8_ISR_WINDOW_STACK` | 64 | If `AVR8_ISR_WINDOW 1`: extra bytes of the stub's internal stack for these interrupt handlers. |
-| `AVR8_STUB_SANITY_CHECK` | 0 | `1:` Compiles also `test_check_stack_usage()`. Recommended, if you tweak `AVR8_ISR_WINDOW_STACK` and/or `GDB_STACKSIZE`. |
+| `AVR8_STUB_SANITY_CHECK` | 0 | `1:` Compiles also `debug_test_check_stack_usage()`. Recommended, if you tweak `AVR8_ISR_WINDOW_STACK` and/or `GDB_STACKSIZE`. |
 | `AVR8_CANARY_VALUE` | 0xA5 | Value the canary area is filled with. |
 | `AVR8_CANARY_CHUNK` | 64 | Bytes of the canary area checked per instruction.<br>`0:` whole area every time (finds exact PC, but very slow). |
 | `AVR8_CANARY_STACK_MARGIN` | 16 | Bytes below the lowest stack pointer seen which are not checked. |
@@ -134,7 +134,7 @@ using `GDB_STACKSIZE` and `AVR8_ISR_WINDOW_STACK`.
 With `AVR8_STUB_SANITY_CHECK` enabled (`1`), you can use
 ```c
 /* Returns how many bytes are NOT used from given stack buffer. */
-uint8_t test_check_stack_usage (void);
+uint8_t debug_test_check_stack_usage (void);
 ```
 to verify, that the provided stack size is sufficient and no stack overflow
 occurred.
@@ -209,6 +209,9 @@ uint8_t debug_unwatch_id (const uint8_t watchpt_id);
 
 With `avr_debugger.h` you can use the macros `dbg_watch(var)` and
 `dbg_unwatch(var)` instead, for convenience. They expand to 0 unless `__DEBUG__` is defined.
+There are similar convenience functions for everything here:
+Each `debug_xxx()` function has its `dbg_xxx()` counterpart.
+
 
 Note:
 GDB does not know about watchpoints set by the application.
@@ -456,7 +459,7 @@ This heuristic has limits:
 
 
 
-### Example
+## Example
 
 See *examples/standalone_watch/standalone_watch.ino*. It contains a classic
 off-by-one `strcpy()` bug, that overwrites the struct field after a `char[8]`, and

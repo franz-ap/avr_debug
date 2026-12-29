@@ -200,7 +200,7 @@ void printHit (uint8_t count, const debug_watch_hit_t& hit)
 //                   >0 .. Always report the current status.
 void check_avr8_stub_sanity (uint8_t inf_always)
 {
-  uint8_t n_bytes_left = test_check_stack_usage ();
+  uint8_t n_bytes_left = dbg_test_check_stack_usage ();
   char    buf[80];
   if (! n_bytes_left)
     INFO_MSG ("avr8-stub's internal stack is FULL. Expect strange behavior! Please increase GDB_STACKSIZE.");
@@ -271,14 +271,14 @@ void setup (void)
 
   // Add a watchpoint for the variable, that will be overwritten by the demo bug.
   uint8_t watchpt_id_mode;
-  if (watchpt_id_mode = debug_watch (&settings.mode, sizeof(settings.mode)))
-  {
+  if (watchpt_id_mode = dbg_watch   ( settings.mode                      ))
+  {   // expands to     debug_watch (&settings.mode, sizeof(settings.mode)
     char buf[100];
     snprintf (buf, sizeof(buf), "Local watchpoint for 'mode' with ID %d added successfully.\n", (int)watchpt_id_mode);
     INFO_MSG (buf);
   }
   else
-    INFO_MSG ("debug_watch(mode) FAILED - check configuration\n");
+    INFO_MSG ("dbg_watch(mode) FAILED - check configuration\n");
 # endif
 
 # if (AVR8_CANARY_WATCH_IS_AVAIL)
@@ -287,8 +287,8 @@ void setup (void)
       // Fill the free RAM between heap end and stack with canary values and watch it.
       uint16_t lo, hi;
       uint8_t  watchpt_id_canary = 0;       // Watchpoint ID of the canary watchpoint
-      watchpt_id_canary = debug_watch_canary (NULL, NULL);
-      if (watchpt_id_canary && debug_canary_status (0, &lo, &hi))
+      watchpt_id_canary = dbg_watch_canary (NULL, NULL);
+      if (watchpt_id_canary && dbg_canary_status (0, &lo, &hi))
       {
         wildPtr = (volatile uint8_t*)(lo + (hi - lo) / 2);   // Somewhere in the middle
         char buf[50];
@@ -299,7 +299,7 @@ void setup (void)
 #       ifdef AVR8_DEMO_NO_SELF_WATCH
         // No self-watching requested, but we needed the canary watchpoint for the wild pointer / area calculation.
         // Remove it again now.
-        if (debug_unwatch_id (watchpt_id_canary))
+        if (dbg_unwatch_id (watchpt_id_canary))
           INFO_MSG ("(Temporary) Canary watchpoint removed successfully.\n");
         else
           INFO_MSG ("FAILED to remove temporary Canary watchpoint!\n");
@@ -314,25 +314,25 @@ void setup (void)
 #     else
         // Report heap growth:
         uint8_t  watchpt_id_heap = 0;       // Watchpoint ID of the heap growth watchpoint.
-        if (watchpt_id_heap = debug_watch_heap_growth ())
+        if (watchpt_id_heap = dbg_watch_heap_growth ())
         {
           char buf[100];
           snprintf (buf, sizeof(buf), "Heap growth watchpoint with ID %d added successfully.\n", watchpt_id_heap);
           INFO_MSG (buf);
         }
         else
-          INFO_MSG ("debug_watch_heap_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
+          INFO_MSG ("dbg_watch_heap_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
 
         // Report stack growth:
         uint8_t  watchpt_id_stack = 0;       // Watchpoint ID of the stack growth watchpoint.
-        if (watchpt_id_stack = debug_watch_stack_growth ())
+        if (watchpt_id_stack = dbg_watch_stack_growth ())
         {
           char buf[100];
           snprintf (buf, sizeof(buf), "Stack growth watchpoint with ID %d added successfully.\n", watchpt_id_stack);
           INFO_MSG (buf);
         }
         else
-          INFO_MSG ("debug_watch_stack_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
+          INFO_MSG ("dbg_watch_stack_growth() FAILED - check configuration, e.g.: AVR8_MAX_WATCHES\n");
 #     endif
 #   endif  // AVR8_HEAP_STACK_DEMO
 # endif  // AVR8_CANARY_WATCH_IS_AVAIL
@@ -367,11 +367,11 @@ void loop (void)
 
 # if AVR8_STANDALONE_WATCH
   debug_watch_hit_t hit;
-  uint8_t           count = debug_watch_get_hit (&hit);
+  uint8_t           count = dbg_watch_get_hit (&hit);
   if (count) {                // Data modification detected!
     printHit (count, hit);    // Print details.
     settings.mode = 3;                 // Repair. Note: this write triggers the watchpoint ...
-    (void)debug_watch_get_hit (NULL);  // ... so, discard that (expected) hit.
+    (void)dbg_watch_get_hit (NULL);  // ... so, discard that (expected) hit.
   }
 # endif
 
