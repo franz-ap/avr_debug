@@ -418,12 +418,18 @@ typedef uint8_t bool_t;
 * to linear space used by GDB. So when GDB wants to read from RAM address 0 it asks our stub for
 * address 0x00800000.
 * FLASH_OFFSET is always 0
-* MEM_SPACE_MASK is used to clear the RAM offset bit. It should not affect the highest possible
-* address in flash which is 17-bit for Atmega2560, that is why 0xfffE0000.
+* MEM_SPACE_MASK is used to clear the RAM offset bit. It must not affect the highest possible
+* flash address. GDB sends BYTE addresses: the 17-bit PC of the Atmega2560 counts words, so
+* its byte addresses have 18 bits (256 KB flash, 0x00000..0x3FFFF) -> 0x00fc0000.
+* Atmega1280/1284(P) with 128 KB flash: 17-bit byte addresses -> 0x00fe0000.
 *  */
 #if defined(__AVR_ATmega1280__) || defined(__AVR_ATmega2560__) || defined(__AVR_ATmega1284__) || defined(__AVR_ATmega1284P__)
 
-	#define MEM_SPACE_MASK 0x00fe0000
+#if defined(__AVR_ATmega2560__)
+	#define MEM_SPACE_MASK 0x00fc0000	/* 256 KB flash: byte addresses have 18 bits */
+#else
+	#define MEM_SPACE_MASK 0x00fe0000	/* 128 KB flash: byte addresses have 17 bits */
+#endif
 	#define FLASH_OFFSET   0x00000000
 	#define SRAM_OFFSET    0x00800000
 
