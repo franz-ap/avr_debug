@@ -25,6 +25,7 @@ This is debugger for Arduino based on GNU Debugger (GDB). The debugger is implem
   + Added `debug_message2()`: optional '\\n' and `debug_message_len()`.
   + Potential buffer overflow fixed (long incoming *$qSupported* message from GDB, depending on GDB version).
   + Now the program stops immediately after a ^C from GDB (instead of waiting for the next character).
+  + Large programs on an ATmega2560: step/backtrace/... now possible for the whole flash area, not only the lower 128 kB.
 * Known problems:
   + Invalid backtrace: *"?? ()"* in *GNU gdb 13.1.* or *16.3* for functions with 64 - 255 bytes stack usage.
   This was [GNU gdb bug 16774](https://sourceware.org/bugzilla/show_bug.cgi?id=16774), fixed in version *19.0.50.20261226-git*. The stub behaves correctly.
